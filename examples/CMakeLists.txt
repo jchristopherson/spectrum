@@ -103,10 +103,16 @@ target_link_libraries(filter_comparison_example spectrum ${fplot_LIBRARY})
 # Filter Design Example
 add_executable(filter_design_example filter_design_example.f90)
 target_link_libraries(filter_design_example spectrum ${fplot_LIBRARY})
+set_target_properties(filter_design_example PROPERTIES
+    Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/filter_design_example"
+)
 
 # IIR Filter Design Example
 add_executable(iir_filter_design_example iir_filter_design_example.f90)
 target_link_libraries(iir_filter_design_example spectrum ${fplot_LIBRARY})
+set_target_properties(iir_filter_design_example PROPERTIES
+    Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/iir_filter_design_example"
+)
 
 #
 if (${BUILD_SHARED_LIBS} AND WIN32)

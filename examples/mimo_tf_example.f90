@@ -27,63 +27,104 @@ program example
     implicit none
 
     ! Parameters
-    integer(int32), parameter :: n = 256
+    integer(int32), parameter :: n = 131072
+    integer(int32), parameter :: winsize = 1024
     integer(int32), parameter :: nin = 2
     integer(int32), parameter :: nout = 2
-    real(real64), parameter :: pi = 2.0d0 * acos(0.0d0)
+    real(real64), parameter :: fs = 1024.0d0
+    real(real64), parameter :: cutoff(nout, nin) = reshape( &
+        [60.0d0, 160.0d0, 180.0d0, 90.0d0], [nout, nin])
+    real(real64), parameter :: gain(nout, nin) = reshape( &
+        [0.9d0, 0.6d0, 0.7d0, 1.0d0], [nout, nin])
+    integer(int32), parameter :: filter_type(nout, nin) = reshape( &
+        [LOW_PASS_FILTER, HIGH_PASS_FILTER, HIGH_PASS_FILTER, LOW_PASS_FILTER], [nout, nin])
 
     ! Local Variables
-    integer(int32) :: i
-    real(real64) :: x(n, nin), y(n, nout), freq(n / 2 + 1), df
-    complex(real64), allocatable :: tf(:,:,:)
+    integer(int32) :: i, j, seed_size, status
+    integer, allocatable :: seed(:)
+    character(len = 512) :: output_file
+    real(real64) :: x(n, nin), y(n, nout), freq(winsize / 2 + 1), df, rel_error
+    real(real64) :: b(2, nout, nin), a(2, nout, nin)
+    real(real64), allocatable :: btmp(:), atmp(:)
+    complex(real64), allocatable :: tf(:,:,:), expected(:,:,:)
     type(hamming_window) :: win
 
-    ! Plot Variables
     type(multiplot) :: plt
-    type(plot_2d) :: p1, p2, p3, p4
-    type(plot_data_2d) :: pd
+    type(plot_2d) :: panel(nout, nin)
+    type(plot_data_2d) :: computed(nout, nin), exact(nout, nin)
+    class(plot_axis), pointer :: xaxis, yaxis
+    class(legend), pointer :: lgnd
+    character(len = 64) :: title
 
-    ! Build two input channels with distinct tones
-    do i = 1, n
-        x(i,1) = sin(2.0d0 * pi * real(i, real64) / real(n, real64))
-        x(i,2) = sin(2.0d0 * pi * 2.0d0 * real(i, real64) / real(n, real64))
+    ! Independent broadband inputs make all four paths observable.
+    call random_seed(size = seed_size)
+    allocate(seed(seed_size), source = 12345)
+    call random_seed(put = seed)
+    call random_number(x)
+    x = 2.0d0 * x - 1.0d0
+
+    ! Each output is the sum of two different first-order filter responses.
+    y = 0.0d0
+    do j = 1, nout
+        do i = 1, nin
+            call design_iir_filter(1, cutoff(j, i), fs, btmp, atmp, ftype = filter_type(j, i))
+            b(:, j, i) = gain(j, i) * btmp
+            a(:, j, i) = atmp
+            y(:, j) = y(:, j) + filter(b(:, j, i), a(:, j, i), x(:, i))
+        end do
     end do
 
-    ! Make the outputs identical to their corresponding inputs
-    y(:,1) = x(:,1)
-    y(:,2) = x(:,2)
-
-    ! Estimate the MIMO transfer matrix
-    win%size = n
+    win%size = winsize
     tf = mimo_transfer_function(win, x, y)
-
-    ! Frequency axis using the default sampling interval
-    df = frequency_bin_width(1.0d0 / (x(2,1) - x(1,1)), n)
+    df = frequency_bin_width(fs, winsize)
     freq = (/ (df * i, i = 0, size(tf, 3) - 1) /)
 
-    ! Plots
-    call plt%initialize(2, 2)
-    call p1%initialize()
-    call p2%initialize()
-    call p3%initialize()
-    call p4%initialize()
+    allocate(expected(nout, nin, size(freq)))
+    do j = 1, nout
+        do i = 1, nin
+            expected(j, i, :) = filter_frequency_response(b(:, j, i), a(:, j, i), freq, fs)
+            rel_error = sqrt(sum(abs(tf(j, i, :) - expected(j, i, :))**2) / &
+                sum(abs(expected(j, i, :))**2))
+            print "(A, I0, I0, A, F6.3)", "H", j, i, " relative RMS error: ", rel_error
+        end do
+    end do
 
-    call pd%define_data(freq, abs(tf(1,1,:)))
-    call pd%set_line_width(2.0)
-    call p1%push(pd)
-    call plt%set(1, 1, p1)
+    if (command_argument_count() > 1) error stop "Usage: mimo_tf_example [output.png]"
+    if (command_argument_count() == 1) then
+        call get_command_argument(1, output_file, status = status)
+        if (status /= 0 .or. len_trim(output_file) == 0) error stop "Invalid PNG output path"
+        call plt%initialize(2, 2, term = GNUPLOT_TERMINAL_PNG, width = 1100, height = 800, &
+            fname = trim(output_file))
+    else
+        call plt%initialize(2, 2, width = 1100, height = 800)
+    end if
+    do j = 1, nout
+        do i = 1, nin
+            call panel(j, i)%initialize()
+            write(title, '("H", I0, I0, ": input ", I0, " to output ", I0)') j, i, i, j
+            call panel(j, i)%set_title(trim(title))
+            xaxis => panel(j, i)%get_x_axis()
+            yaxis => panel(j, i)%get_y_axis()
+            lgnd => panel(j, i)%get_legend()
+            call xaxis%set_title("Frequency [Hz]")
+            call yaxis%set_title("Magnitude")
+            call xaxis%set_autoscale(.false.)
+            call xaxis%set_limits(0.0d0, fs / 2.0d0)
+            call yaxis%set_autoscale(.false.)
+            call yaxis%set_limits(0.0d0, 1.2d0)
+            call lgnd%set_is_visible(.true.)
 
-    call pd%define_data(freq, abs(tf(2,1,:)))
-    call p2%push(pd)
-    call plt%set(2, 1, p2)
-
-    call pd%define_data(freq, abs(tf(1,2,:)))
-    call p3%push(pd)
-    call plt%set(1, 2, p3)
-
-    call pd%define_data(freq, abs(tf(2,2,:)))
-    call p4%push(pd)
-    call plt%set(2, 2, p4)
-
-    call plt%draw()
+            call computed(j, i)%define_data(freq, abs(tf(j, i, :)))
+            call computed(j, i)%set_name("Estimated")
+            call computed(j, i)%set_line_width(1.5)
+            call panel(j, i)%push(computed(j, i))
+            call exact(j, i)%define_data(freq, abs(expected(j, i, :)))
+            call exact(j, i)%set_name("Known response")
+            call exact(j, i)%set_line_style(LINE_DASHED)
+            call exact(j, i)%set_line_width(2.0)
+            call panel(j, i)%push(exact(j, i))
+            call plt%set(j, i, panel(j, i))
+        end do
+    end do
+    call plt%draw(persist = command_argument_count() == 0)
 end program
