@@ -1,5 +1,5 @@
 name = "spectrum"
-version = "1.5.1"
+version = "1.5.2"
 license = "MIT"
 author = "Jason Christopherson"
 maintainer = "Jason Christopherson"
@@ -12,6 +12,7 @@ source-dir = "src"
 
 [dependencies]
 linalg = { git = "https://github.com/jchristopherson/linalg" }
+openmp = "*"
 
 [dev-dependencies]
 fortran_test_helper = { git = "https://github.com/jchristopherson/fortran_test_helper" }
