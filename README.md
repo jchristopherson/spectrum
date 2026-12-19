@@ -54,7 +54,10 @@ The SPECTRUM library can be used within your FPM project by adding the following
 ```toml
 [dependencies]
 spectrum = { git = "https://github.com/jchristopherson/spectrum" }
+openmp = "*"
 ```
+OpenMP is required by LINALG. Declare it in the top-level fpm project so
+fpm enables the compiler and linker flags needed by the dependency.
 
 ### External Libraries
 Spectrum depends on the following libraries:
