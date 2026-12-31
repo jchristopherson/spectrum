@@ -45,6 +45,7 @@ argument details and additional routines.
 ## Building Spectrum
 This library can be built using [CMake](https://cmake.org/); see
 [Running CMake](https://cmake.org/runningcmake/) for instructions.
+When CMake fetches LINALG, its tests are not included in the Spectrum build.
 
 [FPM](https://github.com/fortran-lang/fpm) can also be used to build this library using the provided fpm.toml.
 ```txt
@@ -63,7 +64,7 @@ fpm enables the compiler and linker flags needed by the dependency.
 Spectrum depends on the following libraries:
 - [BLAS](http://www.netlib.org/blas/)
 - [LAPACK](http://www.netlib.org/lapack/)
-- [LINALG](https://github.com/jchristopherson/linalg)
+- [LINALG v4.2.1](https://github.com/jchristopherson/linalg/tree/v4.2.1) (pinned by CMake and fpm)
 
 ## Examples
 

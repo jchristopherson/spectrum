@@ -7,11 +7,8 @@ copyright = "Copyright 2023-2026, Jason Christopherson"
 description = "A modern Fortran signal analysis library."
 homepage = "https://github.com/jchristopherson/spectrum"
 
-[library]
-source-dir = "src"
-
 [dependencies]
-linalg = { git = "https://github.com/jchristopherson/linalg" }
+linalg = { git = "https://github.com/jchristopherson/linalg", tag = "v4.2.1" }
 openmp = "*"
 
 [dev-dependencies]

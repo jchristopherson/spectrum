@@ -8,7 +8,7 @@ project(
 set(CMAKE_Fortran_STANDARD 2018)
 set(CMAKE_Fortran_STANDARD_REQUIRED TRUE)
 
-# Confgiure everything
+# Configure everything
 add_subdirectory(configure)
 
 # Source
@@ -26,7 +26,6 @@ option(BUILD_TESTING "Build tests")
 include(CTest)
 message(STATUS "Build SPECTRUM tests: ${BUILD_TESTING}")
 if (BUILD_TESTING)
-    enable_testing()
     add_subdirectory(test)
 endif()
 
