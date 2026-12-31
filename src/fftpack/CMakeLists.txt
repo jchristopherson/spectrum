@@ -59,5 +59,5 @@ set(FFTPACK_SOURCES
     ${dir}/zfftb.f90
     ${dir}/zfftf.f90
     ${dir}/zffti.f90
+    PARENT_SCOPE
 )
-set(FFTPACK_SOURCES ${FFTPACK_SOURCES} PARENT_SCOPE)

@@ -1,19 +1,16 @@
 # Define the source files
 add_subdirectory(fftpack)
+add_subdirectory(filtering)
+add_subdirectory(core)
+add_subdirectory(spectral)
+add_subdirectory(frf)
 set(SPECTRUM_SOURCES
-    spectrum.f90
-    spectrum_windows.f90
-    spectrum_routines.f90
-    spectrum_fft.f90
-    spectrum_convolve.f90
-    spectrum_filter.f90
-    spectrum_filter_design.f90
-    spectrum_tf.f90
-    spectrum_periodogram.f90
-    spectrum_diff.f90
-    spectrum_integrate.f90
-    spectrum_resample.f90
     ${FFTPACK_SOURCES}
+    ${SPECTRUM_CORE_SOURCES}
+    ${SPECTRUM_FILTER_SOURCES}
+    ${SPECTRUM_SPECTRAL_SOURCES}
+    ${SPECTRUM_FRF_SOURCES}
+    spectrum.f90
 )
 
 # Dependencies
