@@ -40,6 +40,42 @@ an event before the final requested sample is treated as a failed sweep.
 With `err` present, failures return a `(0, 0)` result and a nonzero
 `ode_callback_error`; otherwise they terminate execution.
 
+#### Nonlinear Duffing oscillator example
+
+[duffing_sweep_example.f90](../../examples/duffing_sweep_example.f90) sweeps
+the hardening Duffing oscillator
+
+$$
+\ddot{x} + 0.08\dot{x} + x + x^3 = 0.3\cos(\omega t).
+$$
+
+It starts from rest and sweeps upward, then starts the downward sweep from the
+final upward-sweep state. Each frequency uses the preceding final state, 100
+transient cycles and five measurement cycles. The example calls `frf_sweep`
+one frequency at a time: its result supplies the fundamental, while the
+retained uniformly sampled solver output is projected onto `3*omega` to obtain
+the third harmonic.
+
+The plots show displacement amplitudes and phases in degrees for both
+harmonics. The horizontal axis is the **excitation** frequency in rad/s; the
+third harmonic itself is at three times that frequency. Phases use
+`real(X_n*exp(i*n*omega*t))` and wrap at +/-180 degrees, so a phase wrap is not
+necessarily a physical jump. Third-harmonic phase is less meaningful where its
+amplitude is near zero. The two branches and their different jump frequencies
+demonstrate hysteresis; these finite-duration sweeps do not trace unstable
+solutions or guarantee steady state at every point.
+
+Enable the CMake examples and build `duffing_sweep_example`. Run it with
+gnuplot on the path to show an interactive plot, or provide a PNG output path:
+
+```sh
+cmake -S . -B build -DBUILD_SPECTRUM_EXAMPLES=ON
+cmake --build build --target duffing_sweep_example
+./build/examples/duffing_sweep_example duffing_sweep.png
+```
+
+![Duffing oscillator forward and reverse sweeps](../../images/duffing_sweep_example.png)
+
 ### Estimators
 
 With input $x$, output $y$, auto-spectra $S_{xx}$ and $S_{yy}$, and the cross

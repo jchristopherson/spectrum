@@ -76,6 +76,10 @@ target_include_directories(siso_tf_example PUBLIC ${fortran-csv-module_INCLUDE_D
 add_executable(mimo_tf_example mimo_tf_example.f90)
 target_link_libraries(mimo_tf_example spectrum ${fplot_LIBRARY})
 
+# Duffing Frequency Sweep Example
+add_executable(duffing_sweep_example duffing_sweep_example.f90)
+target_link_libraries(duffing_sweep_example spectrum ${fplot_LIBRARY})
+
 # TVR Differentiation Example
 add_executable(tvr_diff_example tvr_diff_example.f90)
 target_link_libraries(tvr_diff_example spectrum ${fplot_LIBRARY})
@@ -122,6 +126,14 @@ if (${BUILD_SHARED_LIBS} AND WIN32)
         COMMAND ${CMAKE_COMMAND} -E copy 
         $<TARGET_RUNTIME_DLLS:spectrogram_example> 
         $<TARGET_FILE_DIR:spectrogram_example>
+        COMMAND_EXPAND_LISTS
+    )
+    add_custom_command(
+        TARGET duffing_sweep_example
+        POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy
+        $<TARGET_RUNTIME_DLLS:duffing_sweep_example>
+        $<TARGET_FILE_DIR:duffing_sweep_example>
         COMMAND_EXPAND_LISTS
     )
 endif()

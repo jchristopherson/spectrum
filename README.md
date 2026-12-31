@@ -161,7 +161,17 @@ relevant code and walks through the examples with code excerpts and plots.
 | [Windows and signal operations](src/core/README.md) | [Window comparison](examples/window_example.f90), [segmented spectra](examples/overlap_example.f90), [mean removal](examples/remove_mean_example.f90), [convolution](examples/gaussian_filter_example.f90), [TVR differentiation](examples/tvr_diff_example.f90), [filtered derivative](examples/filtered_derivative_example.f90), [integration](examples/integrate_example.f90), [resampling](examples/resample_example.f90) |
 | [Spectral analysis](src/spectral/README.md) | [PSD](examples/psd_example.f90), [cross-spectrum](examples/csd_example.f90), [spectrogram](examples/spectrogram_example.f90) |
 | [Filtering and design](src/filtering/README.md) | [Filtering](examples/filter_example.f90), [filter types](examples/filter_comparison_example.f90), [Gaussian](examples/gaussian_filter_example_2.f90), [total variation](examples/tv_filter_example.f90), [FIR design](examples/filter_design_example.f90), [IIR design](examples/iir_filter_design_example.f90) |
-| [Transfer functions](src/frf/README.md) | [SISO](examples/siso_tf_example.f90), [MIMO](examples/mimo_tf_example.f90) |
+| [Transfer functions and frequency sweeps](src/frf/README.md) | [SISO](examples/siso_tf_example.f90), [MIMO](examples/mimo_tf_example.f90), [nonlinear Duffing sweep](examples/duffing_sweep_example.f90) |
+
+### Nonlinear frequency sweep
+
+The [Duffing example](examples/duffing_sweep_example.f90) sweeps a forced
+nonlinear oscillator upward and downward in frequency. The different jump
+points show hysteresis; the plots also show the third harmonic. See the
+[frequency response guide](src/frf/README.md#nonlinear-duffing-oscillator-example)
+for the model and run instructions.
+
+![Forward and reverse Duffing frequency sweeps](images/duffing_sweep_example.png)
 
 Building the examples requires `BUILD_SPECTRUM_EXAMPLES=ON`. The plots use
 [fplot](https://github.com/jchristopherson/fplot), which needs
