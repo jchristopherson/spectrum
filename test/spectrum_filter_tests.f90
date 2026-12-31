@@ -134,11 +134,32 @@ function test_design_fir_filter() result(rst)
 
     real(real64), allocatable :: b(:), a(:)
     type(rectangular_window) :: win
+    type(hann_window) :: hann
+    integer(int32) :: n, ftype
 
     call design_fir_filter(5_int32, 100.0d0, 1000.0d0, b, a, win = win)
     rst = size(b) == 5 .and. size(a) == 1 .and. win%size == 5 .and. &
         abs(sum(b) - 1.0d0) < 1.0d-12 .and. abs(b(1) - b(5)) < 1.0d-12
     if (.not.rst) print "(A)", "TEST FAILED: test_design_fir_filter -1"
+
+    ! Linear phase requires exactly symmetric coefficients
+    do ftype = LOW_PASS_FILTER, BAND_STOP_FILTER
+        do n = 30, 31
+            call design_fir_filter(n, 100.0d0, 1000.0d0, b, a, &
+                fc2 = 200.0d0, ftype = ftype)
+            if (any(b /= b(size(b):1:-1))) then
+                rst = .false.
+                print "(A)", "TEST FAILED: test_design_fir_filter -2"
+            end if
+        end do
+    end do
+
+    ! The window must reach its end points on the outermost taps
+    call design_fir_filter(11_int32, 100.0d0, 1000.0d0, b, a, win = hann)
+    if (abs(b(1)) > 1.0d-12 .or. abs(b(11)) > 1.0d-12) then
+        rst = .false.
+        print "(A)", "TEST FAILED: test_design_fir_filter -3"
+    end if
 end function
 
 ! ------------------------------------------------------------------------------

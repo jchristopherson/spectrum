@@ -72,19 +72,19 @@ xfrm = abs(csd(win, x, y))
 | Routine | Description |
 | --- | --- |
 | `rfft(x, n)` | Positive-frequency half of the transform of real data, optionally truncated or zero-padded to `n` points. |
-| `irfft(x, n)` | Inverse of a one-sided transform. `n` truncates or pads the **input bins**, not the output. |
+| `irfft(x, n)` | Inverse of a one-sided transform, returning `n` samples. The bins are truncated or zero-padded to suit. |
 | `stft(win, x)` | Short-time Fourier transform. |
 
-Neither transform is normalized. `irfft` infers the signal length from the
-number of bins $M$: an odd $M$ gives $2(M-1)$ samples, and an even $M$ gives
-$2M-1$ samples. Therefore `irfft(rfft(x)) / size(x)` recovers `x` when
-`size(x)` is a multiple of 4, or is 3 more than a multiple of 4. Other lengths
-do not round-trip.
+Neither transform is normalized. Signals of different lengths can have the same
+number of bins, so pass the original length to `irfft` to recover a signal:
 
 ```fortran
 xf = rfft(x)
-y = irfft(xf) / size(x)
+y = irfft(xf, size(x)) / size(x)
 ```
+
+Without `n`, the length is chosen from the number of bins $M$: an odd $M$ gives
+$2(M-1)$ samples, and an even $M$ gives $2M-1$ samples.
 
 ### Time-Frequency Analysis
 

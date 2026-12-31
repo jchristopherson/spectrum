@@ -101,6 +101,10 @@ y = tv_filter(x, 0.5d0)
 The design routines return coefficients in the form `filter` expects. If the
 inputs are invalid, `b` and `a` are left unallocated.
 
+FIR coefficients are exactly symmetric, giving linear phase: every frequency is
+delayed by $(n_{taps}-1)/2$ samples. With `filter`, which is causal, the output
+lags the input by that amount.
+
 #### Choosing a Butterworth Order
 
 For a passband edge of 50 Hz with at most 1 dB of attenuation, and at least

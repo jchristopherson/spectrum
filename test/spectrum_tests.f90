@@ -111,6 +111,9 @@ program test
     local = test_irfft_even_input_size()
     if (.not.local) flag = 23
 
+    local = test_irfft_output_length()
+    if (.not.local) flag = 30
+
     local = test_rfft_even_length()
     if (.not.local) flag = 24
 

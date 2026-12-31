@@ -80,7 +80,7 @@ program example
         (s**2 + 2.0d0 * zeta * wn * s + wn**2)
     maga = 2.0d1 * log10(abs(tfa))
     pa = atan2(aimag(tfa), real(tfa))
-    call unwrap(phase, pi / 2.0d0)
+    call unwrap(pa, pi / 2.0d0)
 
     ! Set up the plot objects
     call plt%initialize()

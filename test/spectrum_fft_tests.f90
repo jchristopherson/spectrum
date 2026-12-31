@@ -652,4 +652,59 @@ function test_irfft_even_input_size() result(rst)
 end function
 
 ! ------------------------------------------------------------------------------
+function test_irfft_output_length() result(rst)
+    !! Tests irfft when the length of the output signal is specified.
+    logical :: rst
+
+    ! Local Variables
+    integer(int32) :: i, n
+    real(real64) :: x(13), ans(8)
+    real(real64), allocatable, dimension(:) :: y
+    complex(real64) :: xfrm(3)
+
+    ! Initialization
+    rst = .true.
+    call random_number(x)
+
+    ! Test 1 - Round-trips of every length, including those for which the
+    ! default length differs from the original
+    do n = 1, size(x)
+        y = irfft(rfft(x(1:n)), n)
+        if (size(y) /= n) then
+            rst = .false.
+            print '(A)', "TEST FAILED: test_irfft_output_length 1-1a"
+        else if (.not.assert(n * x(1:n), y, tol)) then
+            rst = .false.
+            print '(A)', "TEST FAILED: test_irfft_output_length 1-1b"
+        end if
+    end do
+
+    ! Test 2 - A longer output pads the transform with zeros
+    xfrm = (0.0d0, 0.0d0)
+    xfrm(2) = (1.0d0, 0.0d0)
+    y = irfft(xfrm, size(ans))
+    do i = 1, size(ans)
+        ans(i) = 2.0d0 * cos(2.0d0 * pi * (i - 1.0d0) / size(ans))
+    end do
+    if (size(y) /= size(ans)) then
+        rst = .false.
+        print '(A)', "TEST FAILED: test_irfft_output_length 1-2a"
+    else if (.not.assert(ans, y, tol)) then
+        rst = .false.
+        print '(A)', "TEST FAILED: test_irfft_output_length 1-2b"
+    end if
+
+    ! Test 3 - A shorter output truncates the transform
+    xfrm = [(1.0d0, 0.0d0), (0.0d0, 0.0d0), (5.0d0, 0.0d0)]
+    y = irfft(xfrm, 3)
+    if (size(y) /= 3) then
+        rst = .false.
+        print '(A)', "TEST FAILED: test_irfft_output_length 1-3a"
+    else if (.not.assert([1.0d0, 1.0d0, 1.0d0], y, tol)) then
+        rst = .false.
+        print '(A)', "TEST FAILED: test_irfft_output_length 1-3b"
+    end if
+end function
+
+! ------------------------------------------------------------------------------
 end module

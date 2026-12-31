@@ -88,6 +88,9 @@ pure subroutine design_fir_filter(n, fc, fs, b, a, fc2, ftype, win)
     !!
     !! The returned coefficients use the same convention as filter: b contains
     !! the numerator coefficients in increasing delay order and a is [1.0].
+    !!
+    !! The coefficients are exactly symmetric, b(i) = b(ntaps - i + 1), so the
+    !! filter has linear phase with a delay of (ntaps - 1) / 2 samples.
     integer(int32), intent(in) :: n
         !! The requested number of taps. Even values are increased by one.
     real(real64), intent(in) :: fc
@@ -103,7 +106,10 @@ pure subroutine design_fir_filter(n, fc, fs, b, a, fc2, ftype, win)
     integer(int32), intent(in), optional :: ftype
         !! The filter type. The default is LOW_PASS_FILTER.
     class(window), intent(inout), optional, target :: win
-        !! The window function. The default is a Hamming window.
+        !! The window function. The default is a Hamming window. The window is 
+        !! applied symmetrically about the center tap, using its values from
+        !! the first tap through the center. On return its size is the number
+        !! of taps.
 
     integer(int32) :: i, ntaps, filter_type, midpoint
     real(real64) :: cutoff2, offset, sum_b
@@ -132,28 +138,34 @@ pure subroutine design_fir_filter(n, fc, fs, b, a, fc2, ftype, win)
     else
         selected_window => default_window
     end if
-    selected_window%size = ntaps
+    ! The windows are periodic over their size, so a size of ntaps - 1 places
+    ! the end points of the window on the first and last taps
+    selected_window%size = ntaps - 1
 
-    do i = 1, ntaps
+    do i = 1, midpoint + 1
         offset = real(i - 1 - midpoint, real64)
         b(i) = windowed_kernel(fc, fs, offset, ntaps, selected_window)
     end do
 
     select case (filter_type)
     case (HIGH_PASS_FILTER)
-        b = -b
+        b(:midpoint+1) = -b(:midpoint+1)
         b(midpoint + 1) = b(midpoint + 1) + 1.0d0
     case (BAND_PASS_FILTER, BAND_STOP_FILTER)
-        do i = 1, ntaps
+        do i = 1, midpoint + 1
             offset = real(i - 1 - midpoint, real64)
             b(i) = b(i) - windowed_kernel(cutoff2, fs, offset, ntaps, selected_window)
         end do
         if (filter_type == BAND_STOP_FILTER) then
             b(midpoint + 1) = b(midpoint + 1) + 1.0d0
         else
-            b = -b
+            b(:midpoint+1) = -b(:midpoint+1)
         end if
     end select
+
+    ! Mirror the first half to guarantee exact symmetry
+    b(midpoint+2:) = b(midpoint:1:-1)
+    selected_window%size = ntaps
 
     sum_b = sum(b)
     if (filter_type == LOW_PASS_FILTER .or. filter_type == BAND_STOP_FILTER) then

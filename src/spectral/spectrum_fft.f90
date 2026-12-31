@@ -87,54 +87,45 @@ end function
 
 ! ------------------------------------------------------------------------------
 pure function irfft(x, n) result(rst)
-    !! Computes the inverse Fourier transform for a real-valued data set.
+    !! Computes the inverse Fourier transform for a real-valued data set.  The
+    !! result is not normalized; divide by its length to recover the signal
+    !! that was supplied to rfft.
     complex(real64), intent(in), dimension(:) :: x
         !! The positive half of the transform.
     integer(int32), intent(in), optional :: n
-        !! An optional input that can be used to specify the length of the 
-        !! transform.  If less than the length of x, x is truncated; however, 
-        !! if greater than the length of x, x is padded with zeros.
+        !! The length of the output signal.  The transform is truncated or
+        !! padded with zeros to the matching n / 2 + 1 terms.  As signals of
+        !! different lengths can produce the same number of terms, supply the
+        !! original signal length to invert the output of rfft.  If not 
+        !! supplied, a length of 2 * (M - 1) is used when the number of terms, 
+        !! M, is odd, and 2 * M - 1 when M is even.
     real(real64), allocatable, dimension(:) :: rst
         !! The real-valued result of the inverse transform.
 
     ! Local Variables
-    integer(int32) :: i, m, nx, nxfrm, lensav, mn
+    integer(int32) :: i, m, nx, lensav
     real(real64), allocatable, dimension(:) :: wsave
-    complex(real64), allocatable, dimension(:) :: xc
 
     ! Initialization
     nx = size(x)
+    if (nx < 1) return
     if (present(n)) then
-        nxfrm = n
-        if (nxfrm <= nx) then
-            xc = x(1:nxfrm)
-        else
-            xc = [x, ((0.0d0, 0.0d0), i = 1, nxfrm - nx)]
-        end if
+        m = n
+    else if (mod(nx, 2) == 0) then
+        m = 2 * nx - 1
     else
-        nxfrm = nx
-        xc = x
+        m = max(2 * (nx - 1), 1)
     end if
-    if (mod(nxfrm, 2) == 0) then
-        m = 2 * nxfrm - 1
-    else
-        m = 2 * (nxfrm - 1)
-    end if
+    if (m < 1) return
     allocate(rst(m), source = 0.0d0)
-    mn = min((m + 1) / 2, nxfrm)
-    rst(1) = real(xc(1), real64)
-    if (mod(m, 2) == 0) then
-        ! The Nyquist term is purely real and occupies the last slot
-        do i = 2, min(m / 2, nxfrm)
-            rst(2*i-2) = real(xc(i), real64)
-            rst(2*i-1) = aimag(xc(i))
-        end do
-        if (nxfrm >= m / 2 + 1) rst(m) = real(xc(m/2 + 1), real64)
-    else
-        do i = 2, mn
-            rst(2*i-2) = real(xc(i), real64)
-            rst(2*i-1) = aimag(xc(i))
-        end do
+    rst(1) = real(x(1), real64)
+    do i = 2, min((m + 1) / 2, nx)
+        rst(2*i-2) = real(x(i), real64)
+        rst(2*i-1) = aimag(x(i))
+    end do
+    ! The Nyquist term is purely real and occupies the last slot
+    if (mod(m, 2) == 0 .and. nx >= m / 2 + 1) then
+        rst(m) = real(x(m/2 + 1), real64)
     end if
     lensav = 2 * m + 15
     allocate(wsave(lensav))
