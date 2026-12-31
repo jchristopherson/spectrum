@@ -185,6 +185,8 @@ contains
             parameters%omega = omega(i)
             period = twopi / omega(i)
             times(1) = 0.0d0
+
+            ! Define the values at which the integrator should return the solution
             do j = 0, samples
                 times(j + 2) = period * (real(opts%transient_count, real64) + &
                     real(j, real64) / real(points, real64))
@@ -194,6 +196,8 @@ contains
                     "frf_sweep: integration times cannot be represented", err, rst)
                 return
             end if
+
+            ! Set up the rest of the integrator and perform the integration
             select type (system => model)
             class is (ggl_container)
                 call system%initialize_multipliers(0.0d0, state, args=parameters, err=status)
@@ -225,10 +229,14 @@ contains
                     "frf_sweep: integration stopped before the final time", err, rst)
                 return
             end if
+
+            ! Compute the amplitude and phase, and store the solution
             do k = 1, size(init)
                 rst(i, k) = harmonic_projection(omega(i), solution(2:samples+1, 1), &
                     solution(2:samples+1, k+1))
             end do
+
+            ! Update the initial conditions for the next time around
             state = solution(size(times), 2:)
         end do
     end function
