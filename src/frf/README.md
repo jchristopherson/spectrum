@@ -1,15 +1,44 @@
 ## Frequency Response Functions
 
-This folder estimates the transfer (frequency response) functions of linear
-systems from measured input and output signals.
+This folder estimates frequency responses from measured signals or by sweeping
+an ODE/DAE model with harmonic forcing.
 
 | Source | Module | Contents |
 | --- | --- | --- |
 | [spectrum_tf.f90](spectrum_tf.f90) | `spectrum_tf` | `siso_transfer_function` and `mimo_transfer_function`. |
+| [spectrum_frequency_sweep.f90](spectrum_frequency_sweep.f90) | `spectrum_frequency_sweep` | `frf_sweep` and its settings and parameter types. |
 
-The estimates are built from the Welch [spectral estimators](../spectral/README.md),
+The measured-signal estimates are built from the Welch [spectral estimators](../spectral/README.md),
 so they take a [window](../core/README.md#windows) whose `size` sets the segment
 length. An optional `nfft` zero-pads each segment.
+
+### Model Frequency Sweep
+
+`frf_sweep(model, omega, init, solver, settings, args, err)` solves at each
+positive frequency in `omega` (rad/s), in monotonic order. The model callback
+receives an `frf_sweep_parameters` object with its current `omega` through
+diffeq's `args`; the callback must apply the forcing itself. Extend that type
+to include additional parameters. The sweep updates a local copy, not the
+caller's parameter object.
+
+Each frequency starts at time zero with the previous solve's final state.
+The first `transient_count` cycles are discarded; the next `cycle_count` cycles
+are sampled uniformly for harmonic projection. At least three samples per
+cycle are used even if `points_per_cycle` is set to two. The result is indexed
+as `(frequency, state)` and uses `y(t) = real(response * exp(i*omega*t))`.
+It is the output's complex amplitude, **not** normalized by the force.
+The caller should choose enough transient cycles to reach the desired
+steady state.
+
+The default integrator is `tsitouras_54`; supply a compatible implicit solver
+for mass-matrix models and DAEs. For a `ggl_container`, provide consistent
+initial coordinates and velocities. The sweep recomputes its algebraic
+multipliers at each frequency but does not project the physical state. The
+caller is responsible for consistent initial conditions for other DAE models.
+Each solver is restarted and its output buffer cleared for every frequency;
+an event before the final requested sample is treated as a failed sweep.
+With `err` present, failures return a `(0, 0)` result and a nonzero
+`ode_callback_error`; otherwise they terminate execution.
 
 ### Estimators
 

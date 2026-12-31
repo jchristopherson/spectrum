@@ -16,6 +16,7 @@ set(SPECTRUM_SOURCES
 # Dependencies
 include(FetchContent)
 find_package(linalg 4.2.1 QUIET)
+find_package(diffeq 3.7.0 QUIET)
 
 if (NOT linalg_FOUND)
     message(STATUS "LINALG could not be found.  A reference version will be employed.")
@@ -34,12 +35,31 @@ else()
     set(LINALG_LIBRARIES linalg::linalg)
 endif()
 
+if (NOT diffeq_FOUND)
+    message(STATUS "DIFFEQ could not be found.  A reference version will be employed.")
+    FetchContent_Declare(
+        diffeq
+        GIT_REPOSITORY "https://github.com/jchristopherson/diffeq"
+        GIT_TAG v3.7.0
+    )
+    function(spectrum_fetch_diffeq)
+        set(BUILD_TESTING OFF)
+        FetchContent_MakeAvailable(diffeq)
+    endfunction()
+    spectrum_fetch_diffeq()
+    set(DIFFEQ_LIBRARIES diffeq)
+else()
+    set(DIFFEQ_LIBRARIES diffeq::diffeq)
+endif()
+
 # Build
 add_library(${PROJECT_NAME} ${SPECTRUM_SOURCES})
 target_link_libraries(
     ${PROJECT_NAME}
     PRIVATE
     ${LINALG_LIBRARIES}
+    PUBLIC
+    ${DIFFEQ_LIBRARIES}
 )
 
 set_target_properties(

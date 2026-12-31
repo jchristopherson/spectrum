@@ -8,8 +8,9 @@ description = "A modern Fortran signal analysis library."
 homepage = "https://github.com/jchristopherson/spectrum"
 
 [dependencies]
-linalg = { git = "https://github.com/jchristopherson/linalg", tag = "v4.2.1" }
 openmp = "*"
+linalg = { git = "https://github.com/jchristopherson/linalg", tag = "v4.2.1" }
+diffeq = { git = "https://github.com/jchristopherson/diffeq", tag = "v3.7.0" }
 
 [dev-dependencies]
 fortran_test_helper = { git = "https://github.com/jchristopherson/fortran_test_helper" }

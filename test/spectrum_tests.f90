@@ -28,6 +28,7 @@ program test
     use spectrum_filter_tests
     use spectrum_resample_tests
     use spectrum_tf_tests
+    use spectrum_frequency_sweep_tests
     use spectrum_fft_tests
     implicit none
 
@@ -104,6 +105,15 @@ program test
 
     local = test_mimo_transfer_function()
     if (.not.local) flag = 21
+
+    local = test_frf_sweep()
+    if (.not.local) flag = 31
+
+    local = test_frf_sweep_errors()
+    if (.not.local) flag = 32
+
+    local = test_frf_sweep_ggl()
+    if (.not.local) flag = 33
 
     local = test_irfft_odd_input_size()
     if (.not.local) flag = 22
