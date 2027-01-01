@@ -22,6 +22,7 @@ spectral methods.
 | [Filter design](src/filtering/README.md#filter-design) | FIR and Butterworth IIR design, order estimation and frequency response. |
 | [System analysis](src/frf/README.md) | SISO and MIMO transfer function estimates using H1 or H2 estimators. |
 | [Signal operations](src/core/README.md) | Convolution, deconvolution, mean removal, differentiation, integration and resampling. |
+| [Controls](src/controls/README.md) | Continuous and discrete state-space and transfer function models, discretization, simulation and integral state feedback tuning. |
 
 ## Getting Started
 A common first task is finding the frequencies present in a sampled signal.
@@ -101,6 +102,9 @@ produces an unallocated result.
 | `filter`, `sinc_filter`, `gaussian_filter`, `tv_filter`, `moving_average_filter` | Filter signals. |
 | `design_fir_filter`, `design_iir_filter`, `butterworth_filter_order`, `filter_frequency_response` | Design and inspect filters. |
 | `siso_transfer_function`, `mimo_transfer_function` | Estimate transfer functions. |
+| `state_space`, `transfer_function`, `discrete_state_space`, `discrete_transfer_function` | Model linear systems. |
+| `lti_solve`, `c2d`, `d2c` | Simulate and discretize models. |
+| `integral_state_feedback_controller`, `controller_optimizer` | Design and tune controllers. |
 | `convolve`, `deconvolve`, `remove_mean` | Condition and combine signals. |
 | `finite_difference`, `tvr_derivative`, `filter_diff`, `integrate` | Differentiate and integrate. |
 | `upsample`, `downsample` | Change the sample rate. |
@@ -162,6 +166,7 @@ relevant code and walks through the examples with code excerpts and plots.
 | [Spectral analysis](src/spectral/README.md) | [PSD](examples/psd_example.f90), [cross-spectrum](examples/csd_example.f90), [spectrogram](examples/spectrogram_example.f90) |
 | [Filtering and design](src/filtering/README.md) | [Filtering](examples/filter_example.f90), [filter types](examples/filter_comparison_example.f90), [Gaussian](examples/gaussian_filter_example_2.f90), [total variation](examples/tv_filter_example.f90), [FIR design](examples/filter_design_example.f90), [IIR design](examples/iir_filter_design_example.f90) |
 | [Transfer functions and frequency sweeps](src/frf/README.md) | [SISO](examples/siso_tf_example.f90), [MIMO](examples/mimo_tf_example.f90), [nonlinear Duffing sweep](examples/duffing_sweep_example.f90) |
+| [Controls](src/controls/README.md) | [PID control](examples/pid_control_example.f90), [discrete models](examples/discrete_controls_example.f90), [integral state feedback](examples/integral_state_feedback_example.f90) |
 
 ### Nonlinear frequency sweep
 

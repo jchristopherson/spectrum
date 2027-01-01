@@ -30,6 +30,7 @@ program test
     use spectrum_tf_tests
     use spectrum_frequency_sweep_tests
     use spectrum_fft_tests
+    use spectrum_controls_tests
     implicit none
 
     ! Local Variables
@@ -153,6 +154,24 @@ program test
 
     local = test_stft_odd_input_size_guard()
     if (.not.local) flag = 29
+
+    local = test_transfer_function()
+    if (.not.local) flag = 38
+
+    local = test_state_space_models()
+    if (.not.local) flag = 39
+
+    local = test_pid_model()
+    if (.not.local) flag = 40
+
+    local = test_lti_solve()
+    if (.not.local) flag = 41
+
+    local = test_discrete_models()
+    if (.not.local) flag = 42
+
+    local = test_controller_tuning()
+    if (.not.local) flag = 43
 
     ! Output
     stop flag

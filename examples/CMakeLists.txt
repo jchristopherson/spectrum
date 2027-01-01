@@ -118,6 +118,24 @@ set_target_properties(iir_filter_design_example PROPERTIES
     Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/iir_filter_design_example"
 )
 
+# Controls Examples
+add_executable(pid_control_example pid_control_example.f90)
+target_link_libraries(pid_control_example spectrum ${fplot_LIBRARY})
+set_target_properties(pid_control_example PROPERTIES
+    Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/pid_control_example"
+)
+
+add_executable(discrete_controls_example discrete_controls_example.f90)
+target_link_libraries(discrete_controls_example spectrum ${fplot_LIBRARY})
+
+add_executable(integral_state_feedback_example
+    integral_state_feedback_example.f90)
+target_link_libraries(integral_state_feedback_example spectrum ${fplot_LIBRARY})
+set_target_properties(integral_state_feedback_example PROPERTIES
+    Fortran_MODULE_DIRECTORY
+    "${CMAKE_CURRENT_BINARY_DIR}/integral_state_feedback_example"
+)
+
 #
 if (${BUILD_SHARED_LIBS} AND WIN32)
     add_custom_command(

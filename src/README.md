@@ -10,6 +10,7 @@ needs only `use spectrum`.
 | [spectral](spectral/README.md) | Power and cross-spectral density, periodograms, real transforms and the STFT. |
 | [filtering](filtering/README.md) | Signal filters, FIR and IIR filter design, and frequency response. |
 | [frf](frf/README.md) | SISO and MIMO transfer function estimation. |
+| [controls](controls/README.md) | State-space and transfer function models, discretization, and controller tuning. |
 | [fftpack](fftpack/README.md) | The underlying Fourier, cosine and sine transforms. |
 
 Each folder's README describes its code and works through the related examples.

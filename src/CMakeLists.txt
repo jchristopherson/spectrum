@@ -4,12 +4,14 @@ add_subdirectory(filtering)
 add_subdirectory(core)
 add_subdirectory(spectral)
 add_subdirectory(frf)
+add_subdirectory(controls)
 set(SPECTRUM_SOURCES
     ${FFTPACK_SOURCES}
     ${SPECTRUM_CORE_SOURCES}
     ${SPECTRUM_FILTER_SOURCES}
     ${SPECTRUM_SPECTRAL_SOURCES}
     ${SPECTRUM_FRF_SOURCES}
+    ${SPECTRUM_CONTROLS_SOURCES}
     spectrum.f90
 )
 

@@ -33,6 +33,9 @@ module spectrum
     use spectrum_integrate
     use spectrum_resample
     use spectrum_frequency_sweep
+    use spectrum_controls
+    use spectrum_discrete_controls
+    use spectrum_controls_tuning
     use fftpack, only : zffti, zfftf, zfftb, dffti, dfftf, dfftb, fft, ifft, &
         fftshift, ifftshift
 end module
