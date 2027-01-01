@@ -7,6 +7,9 @@ target_link_libraries(spectrum_filter_benchmark PRIVATE spectrum)
 add_executable(spectrum_core_benchmark core_benchmark.f90)
 target_link_libraries(spectrum_core_benchmark PRIVATE spectrum)
 
+add_executable(spectrum_frf_benchmark frf_benchmark.f90)
+target_link_libraries(spectrum_frf_benchmark PRIVATE spectrum)
+
 if (BUILD_TESTING)
     add_test(
         NAME filter_benchmark_gaussian
@@ -61,11 +64,37 @@ if (BUILD_TESTING)
         COMMAND spectrum_core_benchmark --profile tvr_sparse 4096 3 1
     )
     set_tests_properties(core_benchmark_invalid_case PROPERTIES WILL_FAIL TRUE)
+
+    add_test(
+        NAME frf_benchmark_siso_h1
+        COMMAND spectrum_frf_benchmark --profile siso_h1 256 1 1
+    )
+    add_test(
+        NAME frf_benchmark_siso_h2
+        COMMAND spectrum_frf_benchmark --profile siso_h2 256 1 1
+    )
+    add_test(
+        NAME frf_benchmark_mimo_h1
+        COMMAND spectrum_frf_benchmark --profile mimo_h1 256 2 1
+    )
+    add_test(
+        NAME frf_benchmark_mimo_h2
+        COMMAND spectrum_frf_benchmark --profile mimo_h2 256 2 1
+    )
+    add_test(
+        NAME frf_benchmark_sweep
+        COMMAND spectrum_frf_benchmark --profile frf_sweep 8 1 1
+    )
+    add_test(
+        NAME frf_benchmark_invalid_case
+        COMMAND spectrum_frf_benchmark --profile mimo_h1 256 3 1
+    )
+    set_tests_properties(frf_benchmark_invalid_case PROPERTIES WILL_FAIL TRUE)
 endif()
 
 if (BUILD_SHARED_LIBS AND WIN32)
     foreach(benchmark spectrum_spectral_benchmark spectrum_filter_benchmark
-        spectrum_core_benchmark)
+        spectrum_core_benchmark spectrum_frf_benchmark)
         add_custom_command(
             TARGET ${benchmark} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy

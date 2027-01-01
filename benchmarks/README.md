@@ -428,3 +428,129 @@ The sparse and dense TVR formulations have different mathematical objectives
 and alpha interpretations. More lengths, kernel shapes, boundary cases,
 convergence settings, solver backends and compilers are needed before
 generalizing these results.
+
+# Frequency-response benchmarks
+
+The frequency-response benchmark covers the SISO and MIMO H1/H2 transfer
+estimators and the ODE-based `frf_sweep`. The rational
+`filter_frequency_response` routine is already covered in the filtering
+benchmark above.
+
+```powershell
+cmake --preset gfortran-benchmark -DBUILD_TESTING=OFF
+cmake --build build\gfortran-benchmark --target spectrum_frf_benchmark
+$env:OMP_NUM_THREADS = '1'
+$env:MKL_NUM_THREADS = '1'
+$env:MKL_DYNAMIC = 'FALSE'
+.\build\gfortran-benchmark\benchmarks\spectrum_frf_benchmark.exe
+```
+
+The CSV columns are operation, length, channels, timed batch iterations,
+median microseconds per call and checksum. Length is the window length for
+transfer estimators and the number of frequencies for sweeps. Channels is
+the number of inputs and outputs for MIMO, and one for SISO and the sweep.
+The `--profile NAME LENGTH CHANNELS REPETITIONS` option runs one case from
+the matrix with a fixed positive repetition count.
+
+## Frequency-response workload and validation
+
+- Transfer estimates use Hann windows of 256 or 1024 samples, with signals
+  eight times the window length. This yields 15 nominally 50%-overlapped
+  segments and 129 or 513 output bins. MIMO cases have 2 or 4 input and
+  output channels. Both H1 and H2 estimators are measured.
+- The deterministic broadband signal uses the recurrence
+  `seed = mod(16807*seed, 2147483647)`, starting at 1, scaled to `[-1, 1]`.
+  Input channel `i` is `i*signal`, and output channel `j` is
+  `(j+1)*signal`. These perfectly correlated channels permit checking every
+  pair against its known gain, but are not a realistic test of independent
+  MIMO source identification. The current MIMO routine computes pairwise
+  estimators, not a spectral-matrix inverse.
+- The sweep uses 8 or 32 linearly spaced frequencies from 1 to 4 rad/s,
+  a zero initial state, and the default Tsitouras 5/4 integrator for the
+  scalar equation `y' = -y + cos(omega*t)`. It discards two transient
+  cycles and projects two cycles at 32 points per cycle. The final state is
+  carried to the next frequency; each solve restarts time at zero.
+- Inputs and references are built outside timing. Each case is warmed up and
+  calibrated, followed by five timed batches of approximately 0.1 seconds;
+  the result is the median batch time divided by the iteration count. Public
+  calls, solver setup, internal allocations and result assignment are included.
+  The checksum sums response magnitudes.
+- Shapes and finite values are checked outside timing. Every transfer bin is
+  checked against the exact channel gain with an absolute tolerance of
+  `1e-8`. A separate quadrature-tone preflight checks the complex phase at
+  bin 37 for each input/output pair. The sweep is checked within `5e-4`
+  against the analytical ODE solution, projected at the same sample times,
+  including transients and state continuation. These checks do not replace
+  the test suite or establish accuracy for other signals, solver settings or
+  models.
+
+## Frequency-response baseline
+
+Measured on 2027-01-01 on Windows 10 Home 10.0.19045 64-bit, Intel Core
+i7-4790K @ 4.00 GHz, GNU Fortran 15.2.0 and CMake 3.27.9. Library revision
+`945d8fb`; benchmark harness added separately. The static
+`gfortran-benchmark` build used `RelWithDebInfo` (`-O2 -g -DNDEBUG`), oneMKL
+2026.2 and native sparse LU. `OMP_NUM_THREADS=1`, `MKL_NUM_THREADS=1` and
+`MKL_DYNAMIC=FALSE` were set. This is one unpinned run on a shared machine;
+repeat it before interpreting small differences. Times are wall-clock
+microseconds per public call.
+
+| Operation | Channels | Window 256 | Window 1024 |
+| --- | ---: | ---: | ---: |
+| siso_h1 | 1 | 71.666 | 320.155 |
+| siso_h2 | 1 | 70.104 | 311.980 |
+| mimo_h1 | 2 | 291.760 | 1307.477 |
+| mimo_h2 | 2 | 295.454 | 1260.318 |
+| mimo_h1 | 4 | 1210.071 | 5402.962 |
+| mimo_h2 | 4 | 1228.096 | 5031.025 |
+
+| Operation | Frequencies | us/call |
+| --- | ---: | ---: |
+| frf_sweep | 8 | 256.729 |
+| frf_sweep | 32 | 982.786 |
+
+## Frequency-response profiling observations
+
+The Windows instrumentation and caveats described in the filtering profiling
+section also apply here: these are percentages of recorded instrumented self
+ticks, including time in uninstrumented calls and hook overhead, **not**
+uninstrumented CPU percentages. Each run includes one warm-up and the
+out-of-timer checks, including the transfer phase preflight. These are
+investigation leads, not measured speedups:
+
+- SISO H1 at window 1024, with 300 repetitions, recorded 32.0% of self
+  ticks in FFTPACK `radf4` and 13.4% in Hann evaluation. Each call made one
+  CSD and one PSD, totaling 45 forward real FFTs across 15 segments. Explore
+  sharing transformed segments between the cross and power spectra.
+- MIMO H1 and H2 at window 256 with four inputs and four outputs, with 100
+  repetitions each, showed similar profiles: 26.6-27.1% of self ticks in
+  `radf4` and 13.9-14.2% in Hann evaluation. Each transfer call made 16 CSD
+  and 16 PSD calls. For H1, the input PSD is reused mathematically across
+  outputs; for H2, the output PSD is reused across inputs. Hoisting those
+  PSDs would reduce their count from 16 to 4 per call in this case. A broader
+  experiment could reuse each channel's segment FFTs across pairs, subject to
+  memory costs and preserving normalization, estimator conventions, and
+  zero-denominator behavior. Validate accuracy before measuring any change.
+- The 32-frequency sweep with 200 repetitions recorded 20.9% of self ticks
+  in the ODE callback dispatcher, 16.8% in Tsitouras step attempts, and
+  8.7% in the simple benchmark callback. Harmonic projection accounted for
+  0.8%. Small-function hook overhead can substantially distort these shares;
+  use a lower-overhead profiler and representative models before changing the
+  solver, its tolerances or output sampling.
+
+To reproduce a single instrumented case, configure `build\filter-profile` as
+in the filtering profiling section, then run with a separate output filename:
+
+```powershell
+cmake --build build\filter-profile --target spectrum_frf_benchmark
+$env:OMP_NUM_THREADS = '1'
+$env:MKL_NUM_THREADS = '1'
+$env:MKL_DYNAMIC = 'FALSE'
+$env:SPECTRUM_PROFILE_OUTPUT = Join-Path (Get-Location) 'build\frf-profile.csv'
+.\build\filter-profile\benchmarks\spectrum_frf_benchmark.exe `
+  --profile mimo_h1 256 4 100
+```
+
+These results cover only one window, highly correlated channel signals, and
+one simple ODE. Different channel counts, noise, windows, `nfft`, solver
+tolerances and realistic models may have different performance.
