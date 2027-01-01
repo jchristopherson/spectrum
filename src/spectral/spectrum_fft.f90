@@ -138,6 +138,8 @@ end function
 ! ------------------------------------------------------------------------------
 pure function stft(win, x) result(rst)
     !! Computes the short time Fourier transform of a signal.
+    !! The window coefficients and coherent gain are evaluated once per call
+    !! and reused for all segments.
     !!
     !! See Also
     !!
@@ -152,9 +154,9 @@ pure function stft(win, x) result(rst)
         !! A container filled with the transform results.
 
     ! Local Variables
-    integer(int32) :: i, j, k, m, nx, nxfrm, nk, lwork, i1, nend
-    real(real64) :: del, sumw, w, fac, scale
-    real(real64), allocatable, dimension(:) :: work, buffer
+    integer(int32) :: i, k, m, nx, nxfrm, nk, lwork, i1, nend
+    real(real64) :: del, sumw, fac, scale
+    real(real64), allocatable, dimension(:) :: work, buffer, weights
     
     ! Initialization
     nx = size(x)
@@ -175,13 +177,20 @@ pure function stft(win, x) result(rst)
     end if
     scale = 2.0d0 / m
 
-    allocate(work(lwork), buffer(m))
+    allocate(work(lwork), buffer(m), weights(m))
     allocate(rst%stft(nxfrm, nk))
     allocate(rst%offsets(nk), source = 0)
 
     ! Initialize the the transform.  As all transforms are the 
     ! same length, this array can be shared.
     call dffti(m, work)
+
+    sumw = 0.0d0
+    do k = 1, m
+        weights(k) = win%evaluate(k - 1)
+        sumw = sumw + weights(k)
+    end do
+    if (.not. (abs(sumw) <= tiny(1.0d0))) fac = m / sumw
 
     ! Compute each transform
     do i = 1, nk
@@ -191,16 +200,8 @@ pure function stft(win, x) result(rst)
         rst%offsets(i) = i1 + 1
 
         ! Apply the window
-        sumw = 0.0d0
-        j = 0
-        do k = 1, m
-            w = win%evaluate(j)
-            j = j + 1
-            sumw = sumw + w
-            buffer(k) = w * x(k + i1)
-        end do
         if (abs(sumw) <= tiny(1.0d0)) return
-        fac = m / sumw
+        buffer = weights * x(i1+1:i1+m)
 
         ! Compute the transform
         call dfftf(m, buffer, work)

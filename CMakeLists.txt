@@ -35,3 +35,8 @@ message(STATUS "Build SPECTRUM examples: ${BUILD_SPECTRUM_EXAMPLES}")
 if (BUILD_SPECTRUM_EXAMPLES)
     add_subdirectory(examples)
 endif()
+
+option(BUILD_SPECTRUM_BENCHMARKS "Build SPECTRUM benchmarks" OFF)
+if (BUILD_SPECTRUM_BENCHMARKS)
+    add_subdirectory(benchmarks)
+endif()

@@ -32,7 +32,39 @@ module spectrum_periodogram
     public :: periodogram
     public :: cross_periodogram
 
+    type :: window_cache
+        !! Window coefficients and coherent gain for one estimator call.
+        real(real64), allocatable, dimension(:) :: weights
+            !! Coefficients in zero-based evaluation order.
+        real(real64) :: total
+            !! Sum of the coefficients.
+        real(real64) :: gain
+            !! Window length divided by total, or zero when total is tiny.
+    end type
+
 contains
+! ------------------------------------------------------------------------------
+pure function cache_window(win) result(cache)
+    !! Evaluates a window once for reuse across all Welch segments.
+    !! The caller must provide a window with a positive size.
+    class(window), intent(in) :: win
+        !! Window whose coefficients are evaluated at indices 0 to size - 1.
+    type(window_cache) :: cache
+        !! Allocated coefficients, their sum, and the coherent gain.
+    integer(int32) :: i
+
+    allocate(cache%weights(win%size))
+    cache%total = 0.0d0
+    cache%gain = 0.0d0
+    do i = 1, win%size
+        cache%weights(i) = win%evaluate(i - 1)
+        cache%total = cache%total + cache%weights(i)
+    end do
+    if (.not. (abs(cache%total) <= tiny(1.0d0))) then
+        cache%gain = win%size / cache%total
+    end if
+end function
+
 ! ------------------------------------------------------------------------------
 pure function psd(win, x, fs, nfft) result(rst)
     !! Computes the power spectral density (PSD) of a signal via Welch's
@@ -70,6 +102,7 @@ pure function psd(win, x, fs, nfft) result(rst)
     real(real64) :: fres, fac
     real(real64), allocatable, dimension(:) :: work, xw, buffer
     complex(real64), allocatable :: cwork(:)
+    type(window_cache) :: cache
     
     ! Initialization
     nx = size(x)
@@ -93,13 +126,24 @@ pure function psd(win, x, fs, nfft) result(rst)
     allocate(xw(nw))
     allocate(buffer(nxfrm))
     allocate(cwork(nxfrm))
+    cache = cache_window(win)
     
     
     ! Cycle over each segment
     init = .true.
     do i = 1, nk
         call overlap(x, i, nw, xw)
-        call periodogram_driver(win, xw, buffer, fs, nf, work, init, cwork)
+        call periodogram_driver( &
+            win, &
+            xw, &
+            buffer, &
+            fs, &
+            nf, &
+            work, &
+            init, &
+            cwork, &
+            cache &
+        )
         rst = rst + buffer
         init = .false.
     end do
@@ -151,6 +195,7 @@ pure function csd(win, x, y, fs, nfft) result(rst)
     real(real64) :: fres, fac
     real(real64), allocatable, dimension(:) :: work, xw, yw
     complex(real64), allocatable, dimension(:) :: cwork, buffer
+    type(window_cache) :: cache
     
     ! Initialization
     nx = size(x)
@@ -176,6 +221,7 @@ pure function csd(win, x, y, fs, nfft) result(rst)
     allocate(yw(nw))
     allocate(buffer(nxfrm))
     allocate(cwork(2 * nxfrm))
+    cache = cache_window(win)
     
     ! Cycle over each segment
     init = .true.
@@ -183,7 +229,7 @@ pure function csd(win, x, y, fs, nfft) result(rst)
         call overlap(x, i, nw, xw)
         call overlap(y, i, nw, yw)
         call cross_periodogram_driver(win, xw, yw, buffer, fs, nf, work, &
-            init, cwork)
+            init, cwork, cache)
         rst = rst + buffer
         init = .false.
     end do
@@ -278,7 +324,7 @@ end function
 
 ! ------------------------------------------------------------------------------
 pure subroutine periodogram_driver(win, x, xfrm, fs, nfft, work, initxfrm, &
-    cwork)
+    cwork, cache)
     ! Arguments
     class(window), intent(in) :: win        ! size = n
     real(real64), intent(in) :: x(:)        ! size = n
@@ -288,6 +334,8 @@ pure subroutine periodogram_driver(win, x, xfrm, fs, nfft, work, initxfrm, &
     real(real64), intent(out), optional, target :: work(:)  ! size = 3 * nfft + 15
     logical, intent(in), optional :: initxfrm
     complex(real64), intent(out), optional, target :: cwork(:)  ! size = m
+    type(window_cache), intent(in), optional :: cache
+        !! Optional coefficients and gain for win; the size must equal size(x).
 
     ! Local Variables
     logical :: init
@@ -347,15 +395,21 @@ pure subroutine periodogram_driver(win, x, xfrm, fs, nfft, work, initxfrm, &
     end if
 
     ! Apply the window
-    wsum = 0.0d0
-    do i = 1, nx
-        j = i - 1
-        wval = win%evaluate(j)
-        wsum = wsum + wval
-        xw(i) = wval * x(i)
-    end do
-    if (abs(wsum) <= tiny(1.0d0)) return
-    fac = nx / wsum
+    if (present(cache)) then
+        if (abs(cache%total) <= tiny(1.0d0)) return
+        fac = cache%gain
+        xw(1:nx) = cache%weights * x
+    else
+        wsum = 0.0d0
+        do i = 1, nx
+            j = i - 1
+            wval = win%evaluate(j)
+            wsum = wsum + wval
+            xw(i) = wval * x(i)
+        end do
+        if (abs(wsum) <= tiny(1.0d0)) return
+        fac = nx / wsum
+    end if
 
     ! Pad with zeros
     if (nf > nx) xw(nx+1:nf) = 0.0d0
@@ -381,7 +435,7 @@ end subroutine
 
 ! ------------------------------------------------------------------------------
 pure subroutine cross_periodogram_driver(win, x, y, xfrm, fs, nfft, work, &
-    initxfrm, cwork)
+    initxfrm, cwork, cache)
     ! Arguments
     class(window), intent(in) :: win        ! size = n
     real(real64), intent(in) :: x(:), y(:)  ! size = n
@@ -391,6 +445,8 @@ pure subroutine cross_periodogram_driver(win, x, y, xfrm, fs, nfft, work, &
     real(real64), intent(out), optional, target :: work(:)  ! size = 4 * nfft + 15
     logical, intent(in), optional :: initxfrm
     complex(real64), intent(out), optional, target :: cwork(:)  ! size = 2 * m
+    type(window_cache), intent(in), optional :: cache
+        !! Optional coefficients and gain for win; the size must equal size(x).
 
     ! Local Variables
     logical :: init
@@ -456,16 +512,23 @@ pure subroutine cross_periodogram_driver(win, x, y, xfrm, fs, nfft, work, &
     end if
 
     ! Apply the window
-    wsum = 0.0d0
-    do i = 1, nx
-        j = i - 1
-        wval = win%evaluate(j)
-        wsum = wsum + wval
-        xw(i) = wval * x(i)
-        yw(i) = wval * y(i)
-    end do
-    if (abs(wsum) <= tiny(1.0d0)) return
-    fac = nx / wsum
+    if (present(cache)) then
+        if (abs(cache%total) <= tiny(1.0d0)) return
+        fac = cache%gain
+        xw(1:nx) = cache%weights * x
+        yw(1:nx) = cache%weights * y
+    else
+        wsum = 0.0d0
+        do i = 1, nx
+            j = i - 1
+            wval = win%evaluate(j)
+            wsum = wsum + wval
+            xw(i) = wval * x(i)
+            yw(i) = wval * y(i)
+        end do
+        if (abs(wsum) <= tiny(1.0d0)) return
+        fac = nx / wsum
+    end if
 
     ! Pad with zeros
     if (nf > nx) then

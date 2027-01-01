@@ -43,6 +43,9 @@ program test
     local = test_psd()
     if (.not.local) flag = 1
 
+    local = test_cached_windows()
+    if (.not.local) flag = 34
+
     local = test_periodogram()
     if (.not.local) flag = 2
 
