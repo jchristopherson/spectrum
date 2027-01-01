@@ -650,3 +650,177 @@ also compare SISO and non-square MIMO estimates against separate PSD/CSD
 calculations, including custom windows, odd/even and padded transforms,
 strided inputs, unequal SISO lengths and zero or very small signals. The
 shared periodogram transform is separately checked against `rfft`.
+
+# Controls benchmarks
+
+The `spectrum_controls_benchmark` executable measures the controls routines
+for single-input, single-output plants of increasing state count.
+
+```powershell
+cmake --preset gfortran-benchmark -DBUILD_TESTING=OFF
+cmake --build build\gfortran-benchmark --target spectrum_controls_benchmark
+$env:OMP_NUM_THREADS = '1'
+$env:MKL_NUM_THREADS = '1'
+$env:MKL_DYNAMIC = 'FALSE'
+.\build\gfortran-benchmark\benchmarks\spectrum_controls_benchmark.exe
+.\build\gfortran-benchmark\benchmarks\spectrum_controls_benchmark.exe `
+  --profile ise 32 1
+```
+
+The full run takes about a minute.
+
+## Controls workload and validation
+
+- The plant is a set of lightly damped second-order modes (`states / 2`
+  modes), transformed by a Householder reflector so that its matrices are
+  dense. Its poles, transfer function, zero-order-hold equivalent and step
+  response are therefore known exactly.
+- `freq_response` uses 256 frequencies. `lti_solve` uses the default solver,
+  101 output times over 5 seconds and a unit step. Discrete cases use a 0.05 s
+  sample time.
+- `ise` and `ise_discrete` evaluate `integral_squared_error` for an
+  integral-only controller. `gradient_step` is `optimize` limited to one
+  evaluation, which computes the cost and its gradient. `optimize` and
+  `optimize_disc` are limited to 20 evaluations; their times are for that fixed
+  budget, not for convergence.
+- Polynomial transfer-function cases stop at 16 states because that form is
+  ill-conditioned for larger systems. Tuning cases go up to 64 states.
+- Checks outside the timer compare poles, zeros, responses, conversions and
+  step responses with the modal solution, and ISE values with a numerical
+  Parseval integral. Optimized gains must be stabilizing and must not increase
+  the cost. Timing calibration matches the other benchmarks.
+
+## Controls baseline
+
+Measured on 2027-01-01 on the shared, unpinned i7-4790K machine described
+above, with GNU Fortran 15.2.0, static `RelWithDebInfo` and one thread.
+Library source revision: `047a039`; benchmark harness added separately. This
+is one run; repeat it before drawing conclusions from small differences.
+Times are microseconds per call.
+
+| Operation | 4 states | 16 states | 64 states |
+| --- | ---: | ---: | ---: |
+| poles | 1.67 | 18.45 | 433.72 |
+| zeros | 3.82 | 62.27 | 1222.19 |
+| freq_response (256 points) | 177.68 | 1427.50 | 52503.20 |
+| c2d_zoh | 3.26 | 33.49 | 600.17 |
+| c2d_tustin | 1.61 | 9.24 | 530.70 |
+| d2c_zoh | 16.93 | 223.10 | 7909.44 |
+| d2c_tustin | 1.48 | 9.86 | 367.82 |
+| lti_solve | 128.03 | 246.40 | 1294.92 |
+
+| Operation | 4 states | 8 states | 16 states | 32 states |
+| --- | ---: | ---: | ---: | ---: |
+| ss_to_tf | 1.33 | 4.86 | 36.94 | - |
+| tf_roots | 1.80 | 5.49 | 20.30 | - |
+| ise | 12.25 | 139.88 | 7205.51 | 5122694.70 |
+| ise_discrete | 12.57 | 143.96 | 7251.50 | 5137554.90 |
+| gradient_step | 22.72 | 273.45 | 14433.80 | 10272216.90 |
+| optimize | 422.00 | 5471.74 | 289958.20 | - |
+| optimize_disc | 453.41 | 5568.44 | 289790.00 | - |
+
+## Controls profiling observations
+
+These use the instrumented build from the "Profiling method" section, with
+`spectrum_controls_benchmark` as the target. Shares are of total recorded
+self ticks, not uninstrumented CPU time. They include one-off setup and
+validation, and intrinsic `matmul` time appears in the calling routine.
+
+| Case | Largest self-tick shares |
+| --- | --- |
+| ise, 4 states | `solve_linear_real` 36%, eigenvalues 17% |
+| ise, 16 states | `solve_linear_real` 87% |
+| ise, 32 states | `solve_linear_real` 99.7% |
+| optimize, 16 states | `solve_linear_real` 91%, `solve_gramian` 4% |
+| freq_response, 4 | complex LU 46%, `ss_transfer_s` 34% |
+| freq_response, 64 | complex LU 88%, `ss_transfer_s` 12% |
+| d2c_zoh, 64 states | real LU 67%, `matrix_logarithm` 16% |
+| c2d_tustin, 64 states | real LU 69% |
+| c2d_zoh, 64 states | `matrix_exponential` 76%, real LU 16% |
+| lti_solve, 64 states | `ss_eval_deriv` 57% |
+| poles and zeros, 64 | `linalg` eigenvalue routines 97-99% |
+
+(The 4-state ISE profile also contains about 36% validation time.)
+
+Opportunities, in suggested order:
+
+1. **Replace the Kronecker Lyapunov/Stein solver.** `solve_gramian` builds a
+   dense system with `(states + outputs)**2` unknowns, so time grows as the
+   sixth power and storage as the fourth. A Schur-based (Bartels-Stewart)
+   solver is cubic, and the Schur factorization can be shared by the forward
+   and adjoint equations of the gradient.
+2. **Use LAPACK in `solve_linear_real` and `solve_linear_complex`.** Their
+   elimination loops traverse rows, against Fortran's column-major storage. A
+   single scratch comparison on diagonally dominant random systems gave 5.16 s
+   for the current loop and 0.020 s for `dgesv` at 1089 unknowns (the 32-state
+   ISE system), and 50.2 s against 0.100 s at 2000 unknowns. At 289 unknowns,
+   `dgesv` was not faster (first-call overhead included). The smaller gains
+   expected for conversions and frequency response have not been measured.
+3. **Reduce `A` to Hessenberg form once for frequency sweeps.** Each
+   frequency currently repeats model validation, complex allocations and a
+   dense cubic factorization. After one reduction, each solve is quadratic.
+4. **Compute gradients only for accepted line-search points.** The optimizer
+   requests a gradient on every trial, so rejected trials pay for an unused
+   adjoint solve. The benchmark does not count rejected trials.
+5. **Smaller items:** zero-order-hold conversions could use a higher-order
+   Pade approximant (fewer squarings) and an inverse scaling method that avoids
+   repeated explicit inverses. `lti_solve`, eigenvalue and
+   transfer-coefficient cases offer comparatively little without changing
+   integrators or `linalg`.
+
+These are investigation leads; apart from the scratch LU comparison, no
+optimization had been measured when they were written. The tables and profile
+above describe the code before the changes below.
+
+## Controls optimization results
+
+All five opportunities were implemented:
+
+1. The Kronecker Lyapunov/Stein solver is replaced by a Bartels-Stewart solver
+   on a balanced real Schur form (`dtrsyl` for the continuous equation, block
+   substitution for the discrete one). One factorization serves the stability
+   check, cost and adjoint equations.
+2. `solve_linear_real` and `solve_linear_complex` call `dgesv` and `zgesv`.
+3. Frequency response arrays with more than two points reduce `A` to
+   Hessenberg form once.
+4. The optimizer computes gradients only for accepted line-search points.
+5. The matrix exponential uses Higham's adaptive-degree Pade method, and the
+   logarithm uses the complex Schur form without explicit inverses.
+
+Same machine, compiler, preset and single run conditions as the baseline.
+Times are microseconds per call. Rows not listed (poles, zeros, transfer
+function cases and `lti_solve`) were not targeted and did not change beyond
+run-to-run noise.
+
+| Operation | 4 states | 16 states | 64 states |
+| --- | ---: | ---: | ---: |
+| freq_response (256 points) | 106.44 | 355.32 | 2892.08 |
+| c2d_zoh | 2.42 | 23.57 | 292.08 |
+| c2d_tustin | 1.63 | 7.39 | 110.35 |
+| d2c_zoh | 12.51 | 173.91 | 4560.52 |
+| d2c_tustin | 1.32 | 8.36 | 115.54 |
+
+| Operation | 4 states | 8 states | 16 states | 32 states | 64 states |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ise | 11.08 | 26.24 | 95.63 | 368.05 | 1791.18 |
+| ise_discrete | 11.75 | 27.64 | 103.10 | 413.31 | 2035.92 |
+| gradient_step | 15.84 | 36.49 | 140.37 | 513.15 | 2491.47 |
+| optimize | 296.61 | 775.83 | 3120.88 | 10627.47 | 52191.05 |
+| optimize_disc | 337.87 | 857.21 | 3267.24 | 11709.72 | 59739.00 |
+
+At 32 states, `ise` is about 14,000 times faster and `gradient_step` about
+20,000 times faster. At 64 states, `freq_response` is about 18 times faster.
+Result checksums match the baseline to the nine printed digits, except for the
+4-state `optimize_disc` case (relative difference 2.4e-9).
+
+### Accuracy trade-off
+
+The Schur-based gramian is less accurate than the former Kronecker solve for
+extremely stiff loops. In `integral_state_feedback_example`, the unweighted ISE
+has no finite minimizer and the optimizer reaches gains near 1e6. There the ISE
+had a relative error of about 1e-5 when checked against exact rational
+arithmetic (a `numpy` reconstruction of the Kronecker method gave 5e-7). One
+step of iterative refinement reduced the error only to a few times 1e-6 in a
+`scipy` experiment, so it was not adopted. The optimizer also stops at
+different gains in this example; their exact ISE differs by 1.4e-6 relative.
+With a control weight the example's printed results are unchanged.

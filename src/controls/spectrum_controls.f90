@@ -25,7 +25,7 @@ module spectrum_controls
     !! transfer function forms, conversions between them, and time integration
     !! of state-space models.
     use iso_fortran_env, only : real64
-    use ieee_arithmetic, only : ieee_value, ieee_quiet_nan
+    use ieee_arithmetic, only : ieee_value, ieee_quiet_nan, ieee_is_finite
     use diffeq, only : ode_integrator, ode_container, runge_kutta_45
     use linalg, only : eigen
     use spectrum_controls_core, only : polynomial_degree
@@ -35,6 +35,8 @@ module spectrum_controls
     use spectrum_controls_core, only : finite_generalized_eigenvalues
     use spectrum_controls_core, only : solve_linear
     use spectrum_controls_core, only : resolvent_coefficients
+    use spectrum_controls_core, only : hessenberg_form
+    use spectrum_controls_core, only : solve_shifted_hessenberg
     implicit none
     private
     public :: state_space
@@ -491,7 +493,10 @@ end function
 
 ! ------------------------------------------------------------------------------
 pure function ss_transfer_s_array(this, s) result(rst)
-    !! Evaluates the transfer matrix at each value in `s`.
+    !! Evaluates the transfer matrix at each value in `s`.  For more than two
+    !! values, \(A\) is reduced to Hessenberg form once so that each value
+    !! costs \(O(N^2)\) rather than \(O(N^3)\) operations.  Calls `error stop`
+    !! if a value is a pole of the model.
     class(state_space), intent(in) :: this
         !! The model.
     complex(real64), intent(in), dimension(:) :: s
@@ -499,12 +504,33 @@ pure function ss_transfer_s_array(this, s) result(rst)
     complex(real64), allocatable, dimension(:,:,:) :: rst
         !! The P-by-M-by-size(s) transfer matrices.
 
-    integer :: i
+    integer :: i, n, m
+    logical :: ok
+    real(real64), allocatable, dimension(:,:) :: h, bh, ch
+    complex(real64), allocatable, dimension(:,:) :: work, x
 
     call validate_state_space(this)
-    allocate(rst(size(this%C, 1), size(this%B, 2), size(s)))
+    n = size(this%A, 1)
+    m = size(this%B, 2)
+    allocate(rst(size(this%C, 1), m, size(s)))
+
+    ! The reduction does not pay for itself for one or two values
+    if (size(s) <= 2 .or. n < 2) then
+        do i = 1, size(s)
+            rst(:,:,i) = ss_transfer_s(this, s(i))
+        end do
+        return
+    end if
+
+    if (.not.all(ieee_is_finite(this%A))) &
+        error stop "The state matrix must be finite."
+    call hessenberg_form(this%A, this%B, this%C, h, bh, ch)
+    allocate(work(n, n), x(n, m))
     do i = 1, size(s)
-        rst(:,:,i) = ss_transfer_s(this, s(i))
+        call solve_shifted_hessenberg(h, s(i), bh, work, x, ok)
+        if (.not.ok) &
+            error stop "The transfer matrix is singular at the requested value."
+        rst(:,:,i) = matmul(ch, x) + this%D
     end do
 end function
 

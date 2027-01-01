@@ -37,6 +37,7 @@ module spectrum_controls_tests
     public :: test_lti_solve
     public :: test_discrete_models
     public :: test_controller_tuning
+    public :: test_controls_numerics
 
 contains
 ! ------------------------------------------------------------------------------
@@ -338,6 +339,243 @@ contains
         call check(ok, .not.ctrl%is_stable(plant) .and. &
             ctrl%integral_squared_error(plant) > huge(1.0d0), "unstable ise")
     end function
+
+! ------------------------------------------------------------------------------
+    function test_controls_numerics() result(ok)
+        !! Tests the factorization-based algorithms with coupled multi-state
+        !! models having complex pole pairs.
+        logical :: ok
+            !! True if the test passes.
+
+        real(real64), parameter :: ts = 0.1d0
+        real(real64), parameter :: dt = 2.0d-3
+        real(real64), parameter :: w = 50.0d0
+        real(real64), parameter :: poles(5) = [1.0d0, 5.0d0, 2.0d1, 1.0d2, &
+            5.0d2]
+        integer, parameter :: n = 6
+
+        type(state_space) :: plant, mimo, loop, back, sys
+        type(discrete_state_space) :: dplant, dloop, dsys
+        type(transfer_function) :: g
+        type(integral_state_feedback_controller) :: ctrl, work
+        type(controller_optimizer) :: opt
+        real(real64) :: a(n,n), q(n,n), v(n), b(n,2), c(2,n), omega(5), &
+            ise, total, cost, x(n + 1), y(2), previous
+        complex(real64) :: s(5), expected
+        complex(real64), allocatable, dimension(:,:) :: m
+        complex(real64), allocatable, dimension(:,:,:) :: ms
+        integer :: i, j
+        logical :: converged
+
+        ok = .true.
+
+        ! Three lightly coupled modes, mixed by a Householder reflection
+        a = 0.0d0
+        call set_mode(a, 1, 1.0d0, 2.0d0)
+        call set_mode(a, 3, 2.0d0, 5.0d0)
+        call set_mode(a, 5, 0.8d0, 1.0d0)
+        v = [(real(i, real64), i = 1, n)]
+        do j = 1, n
+            q(:,j) = -2.0d0 * v * v(j) / dot_product(v, v)
+            q(j,j) = q(j,j) + 1.0d0
+        end do
+        a = matmul(q, matmul(a, q))
+        b = 0.0d0
+        b([2, 4, 6], 1) = 1.0d0
+        b([1, 4, 5], 2) = [1.0d0, -0.5d0, 0.3d0]
+        b = matmul(q, b)
+        c = transpose(b)
+        plant = state_space(a, b(:,1:1), c(1:1,:), &
+            reshape([0.1d0], [1, 1]))
+        mimo = state_space(a, b, c, reshape([0.1d0, 0.0d0, 0.0d0, 0.2d0], &
+            [2, 2]))
+        ctrl = integral_state_feedback_controller( &
+            reshape([(0.0d0, i = 1, n)], [1, n]), reshape([0.5d0], [1, 1]))
+
+        ! Array frequency responses agree with pointwise evaluation
+        s = [(cmplx(0.1d0 * i, 1.5d0 * i - 2.0d0, real64), i = 1, size(s))]
+        omega = [(1.3d0 * i, i = 1, size(omega))]
+        ms = mimo%evaluate_transfer_function(s)
+        do i = 1, size(s)
+            m = mimo%evaluate_transfer_function(s(i))
+            call check(ok, maxval(abs(ms(:,:,i) - m)) < 1.0d-12, &
+                "array response")
+        end do
+        ms = mimo%evaluate_transfer_function(omega)
+        do i = 1, size(omega)
+            m = mimo%evaluate_transfer_function(omega(i))
+            call check(ok, maxval(abs(ms(:,:,i) - m)) < 1.0d-12, &
+                "array response at omega")
+        end do
+
+        ! A badly scaled companion form compared with its factored response
+        g = transfer_function([1.0d0], [poles(1), 1.0d0])
+        do i = 2, size(poles)
+            g = g * transfer_function([1.0d0], [poles(i), 1.0d0])
+        end do
+        sys = g%to_ccf_state_space()
+        ms = sys%evaluate_transfer_function(omega)
+        do i = 1, size(omega)
+            expected = 1.0d0 / &
+                product(cmplx(poles, omega(i), real64))
+            call check(ok, abs(ms(1,1,i) - expected) < &
+                1.0d-9 * abs(expected), "companion array response")
+        end do
+
+        ! An exponential requiring repeated squaring
+        sys = state_space(reshape([0.0d0, -w, w, 0.0d0], [2, 2]), &
+            reshape([0.0d0, 1.0d0], [2, 1]), &
+            reshape([1.0d0, 0.0d0], [1, 2]), reshape([0.0d0], [1, 1]))
+        dsys = c2d(sys, 1.0d0)
+        call check(ok, maxval(abs(dsys%A - reshape( &
+            [cos(w), -sin(w), sin(w), cos(w)], [2, 2]))) < 1.0d-11, &
+            "large norm exponential")
+
+        ! Conversion round trip of a dense model
+        back = d2c(c2d(mimo, ts))
+        call check(ok, maxval(abs(back%A - mimo%A)) < 1.0d-10 .and. &
+            maxval(abs(back%B - mimo%B)) < 1.0d-10, "dense d2c round trip")
+
+        ! Continuous ISE compared with an exactly sampled closed-loop response
+        ise = ctrl%integral_squared_error(plant)
+        loop = ctrl%apply_to_state_space_plant(plant)
+        dloop = c2d(loop, dt)
+        x = 0.0d0
+        total = 0.0d0
+        previous = 0.0d0
+        do i = 0, 30000
+            y = dloop%evaluate_output([1.0d0], x)
+            if (i > 0) total = total + &
+                0.5d0 * dt * (previous + (y(2) - 1.0d0)**2)
+            previous = (y(2) - 1.0d0)**2
+            x = dloop%evaluate_next_state([1.0d0], x)
+        end do
+        call check(ok, abs(total - ise) < 1.0d-4 * ise, &
+            "multistate continuous ise")
+
+        ! Discrete ISE compared with the difference equation
+        dplant = c2d(plant, ts)
+        ise = ctrl%integral_squared_error(dplant)
+        dloop = ctrl%apply_to_discrete_state_space_plant(dplant)
+        x = 0.0d0
+        total = 0.0d0
+        do i = 1, 3000
+            y = dloop%evaluate_output([1.0d0], x)
+            total = total + ts * (y(2) - 1.0d0)**2
+            x = dloop%evaluate_next_state([1.0d0], x)
+        end do
+        call check(ok, abs(total - ise) < 1.0d-8 * ise, &
+            "multistate discrete ise")
+
+        ! Both adjoint gradients locate stationary points
+        opt%control_weight = 0.5d0
+        opt%tolerance = 1.0d-9
+        work = ctrl
+        call opt%optimize(plant, work, cost, converged)
+        call check(ok, converged, "multistate optimization")
+        call check(ok, multistate_stationary(opt, work, plant), &
+            "multistate gradient")
+        work = ctrl
+        call opt%optimize(dplant, work, cost, converged)
+        call check(ok, converged, "multistate discrete optimization")
+        call check(ok, multistate_stationary_discrete(opt, work, dplant), &
+            "multistate discrete gradient")
+    end function
+
+! ------------------------------------------------------------------------------
+    pure subroutine set_mode(a, i, damping, frequency)
+        !! Inserts a complex pole pair into a block diagonal matrix.
+        real(real64), intent(inout), dimension(:,:) :: a
+            !! The matrix.
+        integer, intent(in) :: i
+            !! The first row of the block.
+        real(real64), intent(in) :: damping
+            !! The negated real part of the poles.
+        real(real64), intent(in) :: frequency
+            !! The imaginary part of the poles.
+
+        a(i:i+1, i:i+1) = reshape( &
+            [-damping, -frequency, frequency, -damping], [2, 2])
+    end subroutine
+
+! ------------------------------------------------------------------------------
+    function multistate_stationary(opt, ctrl, plant) result(rst)
+        !! Checks that a central difference gradient of the continuous cost
+        !! vanishes for all gains.
+        type(controller_optimizer), intent(in) :: opt
+            !! The optimizer settings.
+        type(integral_state_feedback_controller), intent(in) :: ctrl
+            !! The optimized controller.
+        type(state_space), intent(in) :: plant
+            !! The plant.
+        logical :: rst
+            !! True if stationary.
+
+        real(real64), parameter :: h = 1.0d-5
+
+        type(integral_state_feedback_controller) :: lo, hi
+        integer :: j
+
+        rst = .true.
+        do j = 1, size(ctrl%K) + 1
+            lo = ctrl
+            hi = ctrl
+            call perturb_multistate(lo, j, -h)
+            call perturb_multistate(hi, j, h)
+            rst = rst .and. abs(cost_at(opt, hi, plant) - &
+                cost_at(opt, lo, plant)) / (2.0d0 * h) < 1.0d-4
+        end do
+    end function
+
+! ------------------------------------------------------------------------------
+    function multistate_stationary_discrete(opt, ctrl, plant) result(rst)
+        !! Checks that a central difference gradient of the discrete cost
+        !! vanishes for all gains.
+        type(controller_optimizer), intent(in) :: opt
+            !! The optimizer settings.
+        type(integral_state_feedback_controller), intent(in) :: ctrl
+            !! The optimized controller.
+        type(discrete_state_space), intent(in) :: plant
+            !! The plant.
+        logical :: rst
+            !! True if stationary.
+
+        real(real64), parameter :: h = 1.0d-5
+
+        type(controller_optimizer) :: single
+        type(integral_state_feedback_controller) :: work
+        real(real64) :: f(2)
+        integer :: i, j
+
+        single = opt
+        single%max_evaluations = 1
+        rst = .true.
+        do j = 1, size(ctrl%K) + 1
+            do i = 1, 2
+                work = ctrl
+                call perturb_multistate(work, j, merge(-h, h, i == 1))
+                call single%optimize(plant, work, f(i))
+            end do
+            rst = rst .and. abs(f(2) - f(1)) / (2.0d0 * h) < 1.0d-4
+        end do
+    end function
+
+! ------------------------------------------------------------------------------
+    subroutine perturb_multistate(ctrl, j, delta)
+        !! Perturbs one gain of a single-input, single-output controller.
+        type(integral_state_feedback_controller), intent(inout) :: ctrl
+            !! The controller.
+        integer, intent(in) :: j
+            !! The gain index; the integral gain follows the state gains.
+        real(real64), intent(in) :: delta
+            !! The perturbation.
+
+        if (j <= size(ctrl%K)) then
+            ctrl%K(1,j) = ctrl%K(1,j) + delta
+        else
+            ctrl%Ki(1,1) = ctrl%Ki(1,1) + delta
+        end if
+    end subroutine
 
 ! ------------------------------------------------------------------------------
     function cost_at(opt, ctrl, plant) result(rst)

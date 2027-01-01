@@ -26,8 +26,9 @@ module spectrum_controls_tuning
     !! closed-loop step response.
     use iso_fortran_env, only : real64
     use ieee_arithmetic, only : ieee_value, ieee_positive_inf, ieee_is_finite
-    use linalg, only : eigen
     use spectrum_controls_core, only : solve_linear
+    use spectrum_controls_core, only : schur_factor
+    use spectrum_controls_core, only : solve_gramian
     use spectrum_controls, only : state_space
     use spectrum_discrete_controls, only : discrete_state_space
     implicit none
@@ -54,6 +55,30 @@ module spectrum_controls_tuning
             !! The P-by-M feedthrough matrix.
         real(real64) :: sample_time = 0.0d0
             !! The sample time, or zero for continuous-time plants.
+    end type
+
+! ------------------------------------------------------------------------------
+    type loop_data
+        !! Closed-loop quantities shared between the cost and gradient
+        !! evaluations.
+        real(real64), allocatable, dimension(:,:) :: acl
+            !! The closed-loop dynamics matrix.
+        real(real64), allocatable, dimension(:,:) :: shifted
+            !! \(A_{cl} - \delta I\).
+        real(real64), allocatable, dimension(:,:) :: ce
+            !! The error output matrix, \(C_e\).
+        real(real64), allocatable, dimension(:,:) :: h
+            !! The control rate output matrix, allocated if weighted.
+        real(real64), allocatable, dimension(:,:) :: z
+            !! The negated steady-state augmented state.
+        real(real64), allocatable, dimension(:,:) :: p
+            !! The gramian, \(P\).
+        real(real64), allocatable, dimension(:,:) :: t
+            !! The quasi-triangular Schur factor of \(A_{cl}\).
+        real(real64), allocatable, dimension(:,:) :: u
+            !! The orthogonal Schur factor of \(A_{cl}\).
+        real(real64), allocatable, dimension(:) :: d
+            !! The balancing diagonal of \(A_{cl}\).
     end type
 
 ! ------------------------------------------------------------------------------
@@ -179,10 +204,11 @@ pure function ise_continuous(this, plant) result(rst)
         !! The integral squared error, or positive infinity if unstable.
 
     type(plant_data) :: pd
+    type(loop_data) :: state
 
     pd = plant_from_continuous(plant)
     call check_gain_dimensions(pd, this%K, this%Ki)
-    call evaluate_cost(pd, gain_matrix(this%K, this%Ki), 0.0d0, rst)
+    call evaluate_cost(pd, gain_matrix(this%K, this%Ki), 0.0d0, rst, state)
 end function
 
 ! ------------------------------------------------------------------------------
@@ -199,10 +225,11 @@ pure function ise_discrete(this, plant) result(rst)
         !! The integral squared error, or positive infinity if unstable.
 
     type(plant_data) :: pd
+    type(loop_data) :: state
 
     pd = plant_from_discrete(plant)
     call check_gain_dimensions(pd, this%K, this%Ki)
-    call evaluate_cost(pd, gain_matrix(this%K, this%Ki), 0.0d0, rst)
+    call evaluate_cost(pd, gain_matrix(this%K, this%Ki), 0.0d0, rst, state)
 end function
 
 ! ------------------------------------------------------------------------------
@@ -336,10 +363,11 @@ subroutine run_optimizer(this, plant, controller, fout, converged)
         !! The convergence flag.
 
     integer :: i, neval, nx, nback
-    logical :: done, identity
+    logical :: done, identity, accepted
     real(real64) :: f, ft, slope, alpha, alpha_new, ys
     real(real64), allocatable, dimension(:) :: x, xt, g, gt, dir, s, y, hy
     real(real64), allocatable, dimension(:,:) :: h
+    type(loop_data) :: state
 
     if (this%control_weight < 0.0d0) &
         error stop "The control weight must not be negative."
@@ -350,7 +378,8 @@ subroutine run_optimizer(this, plant, controller, fout, converged)
     x = reshape(gain_matrix(controller%K, controller%Ki), &
         [size(controller%K) + size(controller%Ki)])
     nx = size(x)
-    call objective(x, f, g)
+    call objective(x, f)
+    if (ieee_is_finite(f)) call objective_gradient(x, g, f)
     if (.not.ieee_is_finite(f)) &
         error stop "The initial controller must stabilize the plant."
     neval = 1
@@ -377,9 +406,15 @@ subroutine run_optimizer(this, plant, controller, fout, converged)
         if (identity) alpha = min(1.0d0, 1.0d0 / maxval(abs(dir)))
         do nback = 1, SPCTRM_MAX_BACKTRACKS
             xt = x + alpha * dir
-            call objective(xt, ft, gt)
+            call objective(xt, ft)
             neval = neval + 1
-            if (ft <= f + SPCTRM_ARMIJO_FACTOR * alpha * slope) exit
+            accepted = ft <= f + SPCTRM_ARMIJO_FACTOR * alpha * slope
+            ! The gradient is only needed for an accepted step
+            if (accepted) then
+                call objective_gradient(xt, gt, ft)
+                accepted = ieee_is_finite(ft)
+            end if
+            if (accepted) exit
             if (neval >= this%max_evaluations) exit
             alpha_new = 0.5d0 * alpha
             if (ieee_is_finite(ft)) alpha_new = -slope * alpha**2 / &
@@ -387,7 +422,7 @@ subroutine run_optimizer(this, plant, controller, fout, converged)
             alpha = min(0.5d0 * alpha, max(0.1d0 * alpha, alpha_new))
         end do
 
-        if (.not.(ft <= f + SPCTRM_ARMIJO_FACTOR * alpha * slope)) then
+        if (.not.accepted) then
             if (neval >= this%max_evaluations) exit
             if (identity) then
                 ! No further decrease is attainable in finite precision
@@ -429,22 +464,38 @@ subroutine run_optimizer(this, plant, controller, fout, converged)
     if (present(converged)) converged = done
 
 contains
-    subroutine objective(v, cost, grad)
-        !! Evaluates the cost and its gradient for the packed gains.
+    subroutine objective(v, cost)
+        !! Evaluates the cost for the packed gains, updating `state`.
         real(real64), intent(in), dimension(:) :: v
             !! The packed gain matrix [K, Ki].
         real(real64), intent(out) :: cost
             !! The cost.
-        real(real64), intent(out), allocatable, dimension(:) :: grad
-            !! The gradient, zero if the cost is not finite.
 
-        real(real64), allocatable, dimension(:,:) :: gm, dg
         integer :: m
 
         m = size(controller%K, 1)
-        gm = reshape(v, [m, size(v) / m])
-        call evaluate_cost(plant, gm, this%control_weight, cost, dg)
+        call evaluate_cost(plant, reshape(v, [m, size(v) / m]), &
+            this%control_weight, cost, state)
+    end subroutine
+
+    subroutine objective_gradient(v, grad, cost)
+        !! Evaluates the gradient at the gains last passed to `objective`.
+        real(real64), intent(in), dimension(:) :: v
+            !! The packed gain matrix [K, Ki].
+        real(real64), intent(out), allocatable, dimension(:) :: grad
+            !! The gradient.
+        real(real64), intent(inout) :: cost
+            !! Set to infinity if the gradient cannot be computed.
+
+        integer :: m
+        logical :: ok
+        real(real64), allocatable, dimension(:,:) :: dg
+
+        m = size(controller%K, 1)
+        call evaluate_gradient(plant, reshape(v, [m, size(v) / m]), &
+            this%control_weight, state, dg, ok)
         grad = reshape(dg, [size(v)])
+        if (.not.ok) cost = ieee_value(cost, ieee_positive_inf)
     end subroutine
 
     subroutine reset_inverse_hessian()
@@ -631,11 +682,27 @@ pure function is_stable_loop(acl, sample_time) result(rst)
     logical :: rst
         !! True if stable.
 
+    logical :: ok
+    real(real64), allocatable, dimension(:) :: d
+    real(real64), allocatable, dimension(:,:) :: t, u
     complex(real64), allocatable, dimension(:) :: lambda
 
     rst = .false.
     if (.not.all(ieee_is_finite(acl))) return
-    call eigen(acl, lambda)
+    call schur_factor(acl, t, u, d, lambda, ok)
+    if (ok) rst = is_stable_spectrum(lambda, sample_time)
+end function
+
+! ------------------------------------------------------------------------------
+pure function is_stable_spectrum(lambda, sample_time) result(rst)
+    !! Determines if a set of closed-loop eigenvalues is stable.
+    complex(real64), intent(in), dimension(:) :: lambda
+        !! The eigenvalues.
+    real(real64), intent(in) :: sample_time
+        !! The sample time, or zero for continuous-time systems.
+    logical :: rst
+        !! True if stable.
+
     if (sample_time > 0.0d0) then
         rst = all(abs(lambda) < 1.0d0)
     else
@@ -644,64 +711,14 @@ pure function is_stable_loop(acl, sample_time) result(rst)
 end function
 
 ! ------------------------------------------------------------------------------
-pure subroutine solve_gramian(a, q, discrete, p, ok)
-    !! Solves the Lyapunov equation \(A^T P + P A + Q = 0\), or the Stein
-    !! equation \(A^T P A - P + Q = 0\), using the Kronecker product form.
-    real(real64), intent(in), dimension(:,:) :: a
-        !! The N-by-N dynamics matrix.
-    real(real64), intent(in), dimension(:,:) :: q
-        !! The N-by-N weighting matrix.
-    logical, intent(in) :: discrete
-        !! True to solve the Stein equation.
-    real(real64), intent(out), allocatable, dimension(:,:) :: p
-        !! The N-by-N solution.
-    logical, intent(out) :: ok
-        !! False if the equation is singular.
-
-    integer :: i, j, k, l, n, r, c
-    real(real64), allocatable, dimension(:,:) :: m, rhs, x
-
-    n = size(a, 1)
-    allocate(m(n * n, n * n), source = 0.0d0)
-    rhs = reshape(q, [n * n, 1])
-    if (.not.discrete) rhs = -rhs
-    do j = 1, n
-        do i = 1, n
-            r = (j - 1) * n + i
-            if (discrete) then
-                m(r, r) = m(r, r) + 1.0d0
-                do l = 1, n
-                    do k = 1, n
-                        c = (l - 1) * n + k
-                        m(r, c) = m(r, c) - a(k, i) * a(l, j)
-                    end do
-                end do
-            else
-                do k = 1, n
-                    c = (j - 1) * n + k
-                    m(r, c) = m(r, c) + a(k, i)
-                    c = (k - 1) * n + i
-                    m(r, c) = m(r, c) + a(k, j)
-                end do
-            end if
-        end do
-    end do
-    call solve_linear(m, rhs, x, ok)
-    if (ok) p = reshape(x, [n, n])
-end subroutine
-
-! ------------------------------------------------------------------------------
-pure subroutine evaluate_cost(plant, g, weight, cost, gradient)
+pure subroutine evaluate_cost(plant, g, weight, cost, state)
     !! Evaluates the cost \(J = z^T P z\) of the unit step response, where
     !! \(z\) is the (negated) steady-state augmented state and \(P\) the
     !! gramian with weight
     !! $$ Q = \sigma C_e^T C_e + \frac{w}{\sigma} H^T H,\quad
     !! C_e = [C\ 0] - DG,\quad H = G(A_{cl} - \delta I), $$
-    !! where \(\sigma\) is the sample time (or 1 for continuous plants).  The
-    !! optional gradient with respect to \(G\) uses the adjoint gramian
-    !! \(S\) (driven by \(zz^T\)) and the adjoint state \(\lambda\).  An
-    !! unstable or singular closed loop yields an infinite cost and a zero
-    !! gradient.
+    !! where \(\sigma\) is the sample time (or 1 for continuous plants).  An
+    !! unstable or singular closed loop yields an infinite cost.
     type(plant_data), intent(in) :: plant
         !! The plant.
     real(real64), intent(in), dimension(:,:) :: g
@@ -710,23 +727,23 @@ pure subroutine evaluate_cost(plant, g, weight, cost, gradient)
         !! The control rate weight, \(w\).
     real(real64), intent(out) :: cost
         !! The cost.
-    real(real64), intent(out), optional, allocatable, dimension(:,:) :: &
-        gradient
-        !! The gradient with respect to `g`.
+    type(loop_data), intent(out) :: state
+        !! Intermediate results needed by `evaluate_gradient`, complete only
+        !! if the cost is finite.
 
     integer :: i, n, np, nz
     logical :: discrete, ok
     real(real64) :: scale
-    real(real64), allocatable, dimension(:,:) :: acl, bz, ce, h, q, p, s, &
-        shifted, lhs, rhs, z, lambda, ga, gce
+    real(real64), allocatable, dimension(:,:) :: q, rhs
+    complex(real64), allocatable, dimension(:) :: lambda
 
-    if (present(gradient)) then
-        allocate(gradient(size(g, 1), size(g, 2)), source = 0.0d0)
-    end if
     cost = ieee_value(cost, ieee_positive_inf)
 
-    acl = closed_loop_matrix(plant, g)
-    if (.not.is_stable_loop(acl, plant%sample_time)) return
+    state%acl = closed_loop_matrix(plant, g)
+    if (.not.all(ieee_is_finite(state%acl))) return
+    call schur_factor(state%acl, state%t, state%u, state%d, lambda, ok)
+    if (.not.ok) return
+    if (.not.is_stable_spectrum(lambda, plant%sample_time)) return
 
     n = size(plant%A, 1)
     np = size(plant%C, 1)
@@ -738,55 +755,82 @@ pure subroutine evaluate_cost(plant, g, weight, cost, gradient)
     ! The steady state, z = -z_ss, for a unit step in every reference
     allocate(rhs(nz, 1), source = 0.0d0)
     rhs(n + 1:, 1) = -scale
-    shifted = acl
+    state%shifted = state%acl
     if (discrete) then
         do i = 1, nz
-            shifted(i,i) = shifted(i,i) - 1.0d0
+            state%shifted(i,i) = state%shifted(i,i) - 1.0d0
         end do
     end if
-    call solve_linear(shifted, rhs, z, ok)
+    call solve_linear(state%shifted, rhs, state%z, ok)
     if (.not.ok) return
 
-    ce = -matmul(plant%D, g)
-    ce(:,1:n) = ce(:,1:n) + plant%C
-    q = scale * matmul(transpose(ce), ce)
+    state%ce = -matmul(plant%D, g)
+    state%ce(:,1:n) = state%ce(:,1:n) + plant%C
+    q = scale * matmul(transpose(state%ce), state%ce)
     if (weight > 0.0d0) then
-        h = matmul(g, shifted)
-        q = q + (weight / scale) * matmul(transpose(h), h)
+        state%h = matmul(g, state%shifted)
+        q = q + (weight / scale) * matmul(transpose(state%h), state%h)
     end if
-    call solve_gramian(acl, q, discrete, p, ok)
+    call solve_gramian(state%t, state%u, state%d, q, discrete, .false., &
+        state%p, ok)
     if (.not.ok) return
-    cost = dot_product(z(:,1), matmul(p, z(:,1)))
-    if (.not.present(gradient)) return
+    cost = dot_product(state%z(:,1), matmul(state%p, state%z(:,1)))
+end subroutine
 
-    call solve_gramian(transpose(acl), matmul(z, transpose(z)), discrete, s, ok)
-    if (ok) then
-        ! (A_cl)**T lambda = P z, or (I - A_cl)**T lambda = P z
-        lhs = transpose(shifted)
-        if (discrete) lhs = -lhs
-        call solve_linear(lhs, matmul(p, z), lambda, ok)
-    end if
-    if (.not.ok) then
-        cost = ieee_value(cost, ieee_positive_inf)
-        return
-    end if
+! ------------------------------------------------------------------------------
+pure subroutine evaluate_gradient(plant, g, weight, state, gradient, ok)
+    !! Evaluates the gradient of the cost with respect to \(G\) using the
+    !! adjoint gramian \(S\) (driven by \(zz^T\)) and the adjoint state
+    !! \(\lambda\).  The Schur factorization from `evaluate_cost` is reused.
+    type(plant_data), intent(in) :: plant
+        !! The plant.
+    real(real64), intent(in), dimension(:,:) :: g
+        !! The gain matrix \([K\ K_i]\).
+    real(real64), intent(in) :: weight
+        !! The control rate weight, \(w\).
+    type(loop_data), intent(in) :: state
+        !! The results of `evaluate_cost` at `g`, which must have produced a
+        !! finite cost.
+    real(real64), intent(out), allocatable, dimension(:,:) :: gradient
+        !! The gradient with respect to `g`, zero on failure.
+    logical, intent(out) :: ok
+        !! False if the adjoint equations are singular.
+
+    logical :: discrete
+    real(real64) :: scale
+    real(real64), allocatable, dimension(:,:) :: bz, s, lhs, lambda, ga, gce
+
+    allocate(gradient(size(g, 1), size(g, 2)), source = 0.0d0)
+    discrete = plant%sample_time > 0.0d0
+    scale = 1.0d0
+    if (discrete) scale = plant%sample_time
+
+    call solve_gramian(state%t, state%u, state%d, &
+        matmul(state%z, transpose(state%z)), discrete, .true., s, ok)
+    if (.not.ok) return
+    ! (A_cl)**T lambda = P z, or (I - A_cl)**T lambda = P z
+    lhs = transpose(state%shifted)
+    if (discrete) lhs = -lhs
+    call solve_linear(lhs, matmul(state%p, state%z), lambda, ok)
+    if (.not.ok) return
 
     if (discrete) then
-        ga = 2.0d0 * matmul(p, matmul(acl, s)) + &
-            2.0d0 * matmul(lambda, transpose(z))
+        ga = 2.0d0 * matmul(state%p, matmul(state%acl, s)) + &
+            2.0d0 * matmul(lambda, transpose(state%z))
     else
-        ga = 2.0d0 * matmul(p, s) - 2.0d0 * matmul(lambda, transpose(z))
+        ga = 2.0d0 * matmul(state%p, s) - &
+            2.0d0 * matmul(lambda, transpose(state%z))
     end if
-    gce = (2.0d0 * scale) * matmul(ce, s)
+    gce = (2.0d0 * scale) * matmul(state%ce, s)
     if (weight > 0.0d0) &
         ga = ga + (2.0d0 * weight / scale) * &
-            matmul(transpose(g), matmul(h, s))
+            matmul(transpose(g), matmul(state%h, s))
 
     bz = input_matrix(plant)
     gradient = -matmul(transpose(bz), ga) - matmul(transpose(plant%D), gce)
     if (weight > 0.0d0) &
         gradient = gradient + (2.0d0 * weight / scale) * &
-            matmul(matmul(h, s), transpose(shifted))
+            matmul(matmul(state%h, s), transpose(state%shifted))
 end subroutine
 
 ! ------------------------------------------------------------------------------

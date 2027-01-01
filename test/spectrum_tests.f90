@@ -173,6 +173,9 @@ program test
     local = test_controller_tuning()
     if (.not.local) flag = 43
 
+    local = test_controls_numerics()
+    if (.not.local) flag = 44
+
     ! Output
     stop flag
 end program

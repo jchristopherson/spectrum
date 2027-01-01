@@ -10,6 +10,9 @@ target_link_libraries(spectrum_core_benchmark PRIVATE spectrum)
 add_executable(spectrum_frf_benchmark frf_benchmark.f90)
 target_link_libraries(spectrum_frf_benchmark PRIVATE spectrum)
 
+add_executable(spectrum_controls_benchmark controls_benchmark.f90)
+target_link_libraries(spectrum_controls_benchmark PRIVATE spectrum)
+
 if (BUILD_TESTING)
     add_test(
         NAME filter_benchmark_gaussian
@@ -90,11 +93,27 @@ if (BUILD_TESTING)
         COMMAND spectrum_frf_benchmark --profile mimo_h1 256 3 1
     )
     set_tests_properties(frf_benchmark_invalid_case PROPERTIES WILL_FAIL TRUE)
+
+    foreach(operation poles zeros freq_response ss_to_tf tf_roots c2d_zoh
+        c2d_tustin d2c_zoh d2c_tustin lti_solve ise ise_discrete
+        gradient_step optimize optimize_disc)
+        add_test(
+            NAME controls_benchmark_${operation}
+            COMMAND spectrum_controls_benchmark --profile ${operation} 4 1
+        )
+    endforeach()
+    add_test(
+        NAME controls_benchmark_invalid_case
+        COMMAND spectrum_controls_benchmark --profile optimize 128 1
+    )
+    set_tests_properties(controls_benchmark_invalid_case PROPERTIES
+        WILL_FAIL TRUE)
 endif()
 
 if (BUILD_SHARED_LIBS AND WIN32)
     foreach(benchmark spectrum_spectral_benchmark spectrum_filter_benchmark
-        spectrum_core_benchmark spectrum_frf_benchmark)
+        spectrum_core_benchmark spectrum_frf_benchmark
+        spectrum_controls_benchmark)
         add_custom_command(
             TARGET ${benchmark} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy
