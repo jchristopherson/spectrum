@@ -189,6 +189,7 @@ pure subroutine make_a_full(dx, a)
     
     ! Process
     n = size(a, 1)
+    a = 0.0d0
     hdx = 0.5d0 * dx
     do j = 1, n + 1
         if (j == 1) then
@@ -252,7 +253,7 @@ function tvr_diff_small(alpha, dt, x, maxiter, tol, niter) result(dxdt)
         a(n, n1), &
         e(n), &
         u(n1), &
-        atb(n), &
+        atb(n1), &
         dte(n1, n), &
         l(n1, n1), &
         ata(n1, n1), &

@@ -264,3 +264,167 @@ The benchmark covers only the specified low-pass cases and selected sizes.
 Check other filter types, lengths, kernels, compilers and application workloads
 before generalizing. Retest numerical behavior and rerun uninstrumented
 benchmarks before adopting an optimization.
+
+# Convolution, differentiation and integration benchmarks
+
+```powershell
+cmake --preset gfortran-benchmark -DBUILD_TESTING=OFF
+cmake --build build\gfortran-benchmark --target spectrum_core_benchmark
+$env:OMP_NUM_THREADS = '1'
+$env:MKL_NUM_THREADS = '1'
+$env:MKL_DYNAMIC = 'FALSE'
+.\build\gfortran-benchmark\benchmarks\spectrum_core_benchmark.exe
+```
+
+The CSV columns are operation, signal length, parameter, timed batch
+iterations, actual solver iterations, median microseconds per call and
+checksum. The parameter is the kernel length for convolution and
+deconvolution, the requested maximum iterations for TVR, and zero for
+the other cases. Solver iterations are zero except for TVR. The `--profile
+NAME LENGTH PARAMETER REPETITIONS` option runs one case from the matrix with
+a fixed positive repetition count.
+
+## Core workload and validation
+
+- Convolution and deconvolution use signals of 1024 or 4096 samples, with
+  9- or 33-element kernels `0.5**(j-1)` for one-based index `j`. Both full
+  and central output modes are measured. Deconvolution inputs are constructed
+  from a known signal and kernel, with trailing zeros chosen so the full
+  convolution fits in the specified input length. The kernel's spectrum is
+  bounded away from zero for these cases; ill-conditioned deconvolution is
+  not measured.
+- Differentiation and integration use 4096 or 16384 samples at `dt = 0.001`.
+  The input is `sin(2*t)` for the two finite-difference overloads, both
+  stencils and the filtered derivative; the time-array overload uses a
+  deterministic nonuniform time grid. The filtered derivative uses a 15 Hz
+  cutoff. Integration uses `cos(2*t)` with initial value 1.25.
+- Sparse TVR uses 256 or 1024 samples, and dense TVR uses 32, 128 or 256
+  samples, of
+  `2*t + 3 + 0.05*sin(13*t)`, `dt = 0.001`, `alpha = 1`, `maxiter = 3`
+  and `tol = 0`. Exactly three iterations are required. The smaller dense
+  cases limit the quadratic storage and cubic dense linear algebra costs.
+  These are bounded, fixed-iteration workloads, not measurements of
+  convergence to a given accuracy.
+- Inputs and references are built outside timing. A warm-up and calibration
+  are followed by five timed batches of at least approximately 0.1 seconds;
+  results are the median batch time divided by the batch iteration count.
+  Public calls, internal setup, allocations and result assignment are
+  included. The checksum is the sum of absolute output values.
+- Output sizes and finiteness are checked after warm-up and each batch.
+  Convolution is checked against direct summation, and deconvolution against
+  the known original signal and expected zero padding, including central
+  cropping. Finite differences and stencils are checked against analytical
+  derivatives in their interiors; the filtered derivative is checked against
+  a scalar predictor-corrector calculation, including its initial conditions;
+  and integration is checked against the analytical integral. Both TVR paths
+  check the reported iteration count and finiteness for the measured input,
+  and separately check a linear signal with known derivative before timing.
+  The maximum error allowed on that signal is `1e-5` for sparse and `0.1`
+  for dense TVR. The different tolerances reflect the distinct formulations
+  and the dense solver's boundary behavior at these settings. These checks do
+  not replace the test suite or establish TVR convergence.
+
+## Core baseline
+
+Measured on 2027-01-01 on Windows 10 Home 10.0.19045 64-bit, Intel Core
+i7-4790K @ 4.00 GHz, GNU Fortran 15.2.0 and CMake 3.27.9. Library revision
+`8d9a1b6`; benchmark harness added separately. The static
+`gfortran-benchmark` build used `RelWithDebInfo` (`-O2 -g -DNDEBUG`).
+BLAS/LAPACK used Intel oneMKL 2026.2; the native sparse LU path was used
+with `LINALG_ENABLE_MKL_PARDISO=OFF`. `OMP_NUM_THREADS=1`,
+`MKL_NUM_THREADS=1`, and `MKL_DYNAMIC=FALSE` were set. This is one unpinned
+run on a shared machine, so repeat measurements before interpreting small
+differences. Times are wall-clock microseconds per call.
+
+| Signal length | Kernel | Convolve full | Convolve central | Deconvolve full | Deconvolve central |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1024 | 9 | 92.925 | 91.658 | 104.351 | 106.412 |
+| 1024 | 33 | 56.465 | 60.226 | 63.256 | 62.658 |
+| 4096 | 9 | 278.698 | 284.190 | 321.785 | 324.198 |
+| 4096 | 33 | 378.361 | 374.948 | 414.928 | 416.532 |
+
+| Operation | 4096 samples | 16384 samples |
+| --- | ---: | ---: |
+| finite_uniform | 7.809 | 32.371 |
+| finite_nonuniform | 7.856 | 32.106 |
+| stencil_first | 7.792 | 31.586 |
+| stencil_second | 7.799 | 32.001 |
+| filter_diff | 44.652 | 180.118 |
+| integrate | 6.993 | 28.693 |
+
+| Operation | Samples | Solver iterations | us/call |
+| --- | ---: | ---: | ---: |
+| tvr_sparse | 256 | 3 | 186.523 |
+| tvr_sparse | 1024 | 3 | 771.116 |
+
+### Dense TVR baseline after correctness fixes
+
+The original dense trial returned non-finite values. The corrected solver
+initializes the integration matrix and allocates the transposed matrix-vector
+result with the required N+1 elements. With those fixes applied to the
+working tree following `8d9a1b6`, a separate run on the same machine and
+configuration gave:
+
+| Samples | Solver iterations | Batch iterations | us/call |
+| ---: | ---: | ---: | ---: |
+| 32 | 3 | 4096 | 45.577 |
+| 128 | 3 | 256 | 760.950 |
+| 256 | 3 | 32 | 5855.331 |
+
+This is one unpinned run, not a before/after speedup measurement. Dense and
+sparse TVR solve different objectives, so their times do not compare
+equivalent estimates or accuracy. The dense implementation's matrix storage
+and repeated dense solves are potential areas to investigate; any replacement
+must preserve its formulation and be validated separately.
+
+## Core profiling observations
+
+The same Windows instrumentation described in the filtering profiling section
+was used with `-O2 -g -finstrument-functions`, one thread and the same math
+library configuration. Percentages are fractions of recorded self ticks in
+each instrumented run, not uninstrumented CPU percentages. Hooks can inhibit
+inlining and add significant overhead, especially for small, frequently
+called functions. The timed baseline above is uninstrumented. Results below
+are investigation leads, not measured speedups:
+
+- Full convolution at 1024/9, with 15000 repetitions, recorded 40.9% of self
+  ticks in FFTPACK `passf`, 20.7% in `passb`, and 16.0% in `cffti1`.
+  The transform length is 1032 = 8 x 3 x 43, versus 1056 = 32 x 3 x 11 for
+  1024/33. The shorter kernel is slower in this baseline. Investigate direct
+  convolution for short kernels or padding to an FFT-friendly length, while
+  preserving full and central output semantics.
+- Sparse TVR at 1024 samples and three iterations, with 500 repetitions,
+  recorded 40.5% of self ticks in `fill_sparse_system_row` and 30.2% in
+  `second_difference_coefficient`; the latter was called about 46 million
+  times in the instrumented run. This includes an extra linear-signal
+  preflight and a warm-up. Instrumentation overhead can dominate these small
+  calls, so compare specialized banded assembly or solver approaches using
+  uninstrumented timings and numerical tests.
+- Filtered differentiation at 16384 samples and 10000 repetitions made two
+  instrumented `fcn` calls per time step. Its recorded self ticks were 81.7%
+  in `filter_diff` and 17.7% in `fcn`, but instrumentation can change
+  inlining and dominate the small helper. Verify any proposed loop or
+  allocation changes in an uninstrumented build.
+- Integration at 16384 samples and 20000 repetitions recorded 81.5% of self
+  ticks in `integrate` and 18.2% in the benchmark's `execute` wrapper.
+  This does not isolate allocation or arithmetic costs; profile with a
+  lower-overhead tool before selecting an optimization.
+
+To reproduce a single instrumented case, configure `build\filter-profile`
+as in the filtering profiling section, then build this target and run it with
+a separate output filename:
+
+```powershell
+cmake --build build\filter-profile --target spectrum_core_benchmark
+$env:OMP_NUM_THREADS = '1'
+$env:MKL_NUM_THREADS = '1'
+$env:MKL_DYNAMIC = 'FALSE'
+$env:SPECTRUM_PROFILE_OUTPUT = Join-Path (Get-Location) 'build\core-profile.csv'
+.\build\filter-profile\benchmarks\spectrum_core_benchmark.exe `
+  --profile tvr_sparse 1024 3 500
+```
+
+The sparse and dense TVR formulations have different mathematical objectives
+and alpha interpretations. More lengths, kernel shapes, boundary cases,
+convergence settings, solver backends and compilers are needed before
+generalizing these results.

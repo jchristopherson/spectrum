@@ -76,6 +76,9 @@ program test
     local = test_tvr_derivative_sparse()
     if (.not.local) flag = 11
 
+    local = test_tvr_derivative_dense()
+    if (.not.local) flag = 35
+
     local = test_integrate()
     if (.not.local) flag = 12
 

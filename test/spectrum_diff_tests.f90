@@ -22,6 +22,7 @@
 !
 module spectrum_diff_tests
     use iso_fortran_env
+    use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
     use fortran_test_helper
     use spectrum
     implicit none
@@ -127,6 +128,65 @@ function test_stencil_diff_2() result(rst)
         rst = .false.
         print "(A)", "TEST FAILED: test_stencil_diff_2 -1"
     end if
+end function
+
+! ------------------------------------------------------------------------------
+function test_tvr_derivative_dense() result(rst)
+    !! Checks a two-sample analytical update and constant and linear signals.
+    logical :: rst
+
+    integer(int32), parameter :: lengths(2) = [32, 128]
+    real(real64), parameter :: dt = 1.0d-3
+    integer(int32) :: i, j, n, niter
+    real(real64) :: w1, w2, residual, expected(2)
+    real(real64), allocatable, dimension(:) :: x, dxdt
+
+    rst = .true.
+    do j = 1, size(lengths)
+        n = lengths(j)
+        allocate(x(n))
+        x = 3.0d0
+        dxdt = tvr_derivative(dt, x, 1.0d0, maxiter = 3, tol = 0.0d0, &
+            use_sparse = .false., niter = niter)
+        if (size(dxdt) /= n .or. niter /= 3) then
+            rst = .false.
+        else if (.not.all(ieee_is_finite(dxdt))) then
+            rst = .false.
+        else if (maxval(abs(dxdt)) > 1.0d-10) then
+            rst = .false.
+        end if
+
+        do i = 1, n
+            x(i) = 2.0d0 * real(i - 1, real64) * dt + 3.0d0
+        end do
+        dxdt = tvr_derivative(dt, x, 1.0d0, maxiter = 3, tol = 0.0d0, &
+            use_sparse = .false., niter = niter)
+        if (size(dxdt) /= n .or. niter /= 3) then
+            rst = .false.
+        else if (.not.all(ieee_is_finite(dxdt))) then
+            rst = .false.
+        else if (maxval(abs(dxdt - 2.0d0)) > 0.1d0) then
+            rst = .false.
+        end if
+        deallocate(x)
+    end do
+
+    ! Closed-form first update for x = [0, 1], dt = alpha = 1.
+    w1 = 1.0d0 / sqrt(1.0d0 + sqrt(epsilon(1.0d0)))
+    w2 = 1.0d0 / sqrt(sqrt(epsilon(1.0d0)))
+    residual = -1.0d0 / (5.0d0 + 0.25d0 / w1 + 0.25d0 / w2)
+    expected(2) = -(2.0d0 + 0.25d0 / w1) * residual
+    expected(1) = expected(2) + 0.5d0 * residual / w1
+    dxdt = tvr_derivative(1.0d0, [0.0d0, 1.0d0], 1.0d0, maxiter = 1, &
+        tol = 0.0d0, use_sparse = .false., niter = niter)
+    if (size(dxdt) /= 2 .or. niter /= 1) then
+        rst = .false.
+    else if (.not.all(ieee_is_finite(dxdt))) then
+        rst = .false.
+    else if (maxval(abs(dxdt - expected)) > 1.0d-9) then
+        rst = .false.
+    end if
+    if (.not.rst) print "(A)", "TEST FAILED: test_tvr_derivative_dense"
 end function
 
 ! ------------------------------------------------------------------------------
