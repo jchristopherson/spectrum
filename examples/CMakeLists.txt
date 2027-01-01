@@ -136,6 +136,16 @@ set_target_properties(integral_state_feedback_example PROPERTIES
     "${CMAKE_CURRENT_BINARY_DIR}/integral_state_feedback_example"
 )
 
+# Model Fitting Examples
+add_executable(frf_fit_example frf_fit_example.f90)
+target_link_libraries(frf_fit_example spectrum ${fplot_LIBRARY})
+
+add_executable(system_id_example system_id_example.f90)
+target_link_libraries(system_id_example spectrum ${fplot_LIBRARY})
+set_target_properties(system_id_example PROPERTIES
+    Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/system_id_example"
+)
+
 #
 if (${BUILD_SHARED_LIBS} AND WIN32)
     add_custom_command(
@@ -154,4 +164,14 @@ if (${BUILD_SHARED_LIBS} AND WIN32)
         $<TARGET_FILE_DIR:duffing_sweep_example>
         COMMAND_EXPAND_LISTS
     )
+    foreach(target frf_fit_example system_id_example)
+        add_custom_command(
+            TARGET ${target}
+            POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy
+            $<TARGET_RUNTIME_DLLS:${target}>
+            $<TARGET_FILE_DIR:${target}>
+            COMMAND_EXPAND_LISTS
+        )
+    endforeach()
 endif()

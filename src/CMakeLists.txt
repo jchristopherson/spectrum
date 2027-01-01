@@ -5,6 +5,7 @@ add_subdirectory(core)
 add_subdirectory(spectral)
 add_subdirectory(frf)
 add_subdirectory(controls)
+add_subdirectory(modeling)
 set(SPECTRUM_SOURCES
     ${FFTPACK_SOURCES}
     ${SPECTRUM_CORE_SOURCES}
@@ -12,6 +13,7 @@ set(SPECTRUM_SOURCES
     ${SPECTRUM_SPECTRAL_SOURCES}
     ${SPECTRUM_FRF_SOURCES}
     ${SPECTRUM_CONTROLS_SOURCES}
+    ${SPECTRUM_MODELING_SOURCES}
     spectrum.f90
 )
 
@@ -56,13 +58,13 @@ endif()
 
 # NONLIN must follow DIFFEQ so that a shared AUTODIFF dependency is configured
 # as DIFFEQ requires.
-find_package(nonlin 3.3.1 QUIET)
+find_package(nonlin 3.3.2 QUIET)
 if (NOT nonlin_FOUND)
     message(STATUS "NONLIN could not be found.  A reference version will be employed.")
     FetchContent_Declare(
         nonlin
         GIT_REPOSITORY "https://github.com/jchristopherson/nonlin"
-        GIT_TAG v3.3.1
+        GIT_TAG v3.3.2
     )
     function(spectrum_fetch_nonlin)
         set(BUILD_TESTING OFF)

@@ -13,6 +13,9 @@ target_link_libraries(spectrum_frf_benchmark PRIVATE spectrum)
 add_executable(spectrum_controls_benchmark controls_benchmark.f90)
 target_link_libraries(spectrum_controls_benchmark PRIVATE spectrum)
 
+add_executable(spectrum_modeling_benchmark modeling_benchmark.f90)
+target_link_libraries(spectrum_modeling_benchmark PRIVATE spectrum)
+
 if (BUILD_TESTING)
     add_test(
         NAME filter_benchmark_gaussian
@@ -108,12 +111,25 @@ if (BUILD_TESTING)
     )
     set_tests_properties(controls_benchmark_invalid_case PROPERTIES
         WILL_FAIL TRUE)
+
+    foreach(operation frf_eval fit_frf system_id)
+        add_test(
+            NAME modeling_benchmark_${operation}
+            COMMAND spectrum_modeling_benchmark --profile ${operation} 256 2 1
+        )
+    endforeach()
+    add_test(
+        NAME modeling_benchmark_invalid_case
+        COMMAND spectrum_modeling_benchmark --profile system_id 256 4 1
+    )
+    set_tests_properties(modeling_benchmark_invalid_case PROPERTIES
+        WILL_FAIL TRUE)
 endif()
 
 if (BUILD_SHARED_LIBS AND WIN32)
     foreach(benchmark spectrum_spectral_benchmark spectrum_filter_benchmark
         spectrum_core_benchmark spectrum_frf_benchmark
-        spectrum_controls_benchmark)
+        spectrum_controls_benchmark spectrum_modeling_benchmark)
         add_custom_command(
             TARGET ${benchmark} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy

@@ -36,6 +36,10 @@ module spectrum
     use spectrum_controls
     use spectrum_discrete_controls
     use spectrum_controls_tuning
+    use spectrum_regression, only : regression_statistics, fit_controls, &
+        iteration_behavior, calculate_regression_statistics
+    use spectrum_frf_fit
+    use spectrum_system_id
     use fftpack, only : zffti, zfftf, zfftb, dffti, dfftf, dfftb, fft, ifft, &
         fftshift, ifftshift
 end module

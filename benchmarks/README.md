@@ -829,7 +829,7 @@ With a control weight the example's printed results are unchanged.
 
 The hand-written BFGS optimizer was then replaced by the BFGS solver of NONLIN.
 The measurements in this section were made with v3.3.0; spectrum now requires
-v3.3.1. The analytic cost and gradient are unchanged, and so is the time per
+v3.3.2. The analytic cost and gradient are unchanged, and so is the time per
 evaluation (`ise` and `gradient_step` differ only by run-to-run noise).
 
 The wrapper in `spectrum_controls_tuning.f90` handles the following:
@@ -878,3 +878,89 @@ These times are from one run and should not be read as a speed-up: the two
 optimizers follow different paths. In the example the unweighted ISE now ends
 near 6e-4 instead of 6e-2; the accuracy figures in the previous section were
 measured with the former optimizer. The weighted results are unchanged.
+
+## Model fitting benchmarks
+
+The `spectrum_modeling_benchmark` executable measures FRF model evaluation,
+`fit_frf` and `siso_model_fit_least_squares`.
+
+```powershell
+cmake --preset gfortran-benchmark -DBUILD_TESTING=OFF
+cmake --build build\gfortran-benchmark --target spectrum_modeling_benchmark
+$env:OMP_NUM_THREADS = '1'
+$env:MKL_NUM_THREADS = '1'
+$env:MKL_DYNAMIC = 'FALSE'
+.\build\gfortran-benchmark\benchmarks\spectrum_modeling_benchmark.exe
+.\build\gfortran-benchmark\benchmarks\spectrum_modeling_benchmark.exe `
+  --profile fit_frf 4096 8 50
+```
+
+- `frf_eval` evaluates a receptance model at 256, 1024 or 4096 frequencies
+  with 2, 4 or 8 modes.
+- `fit_frf` fits the same models to a response with 1% noise, starting from
+  the automatic estimate. Modes are spread from 50 to 450 Hz with 2% damping.
+- `system_id` fits the natural frequency and damping ratio of an oscillator
+  to one noisy chirp record of 256, 1024 or 4096 samples.
+- Every fitted parameter must be within 5% of the true value.
+- The `evaluations` column counts residual evaluations, including those used
+  for finite-difference Jacobians.
+
+### Performance changes
+
+The first implementation used NONLIN v3.3.1's bounded dogleg solver with
+finite-difference Jacobians. A fit took 900 to 4800 evaluations (about 15 to
+600 ms), and the 4096-point cases returned inaccurate parameters. The changes
+were:
+
+- An analytic Jacobian for the FRF models, which needs no residual
+  evaluations.
+- Initial peaks ranked by prominence. Noise on a densely sampled resonance was
+  previously mistaken for several modes, which caused the 4096-point failures.
+- NONLIN v3.3.2, which fixes the Levenberg-Marquardt step norm for problems
+  with more equations than unknowns. Unbounded fits now use that solver.
+- Stall detection: a fit stops, and reports convergence, once the residual
+  norm has not improved for 10 iterations. Noise in finite-difference
+  Jacobians can otherwise keep the dogleg solver running to its evaluation
+  limit.
+
+Measured on 2027-01-01 on the shared, unpinned i7-4790K machine described
+above, with GNU Fortran 15.2.0, static `RelWithDebInfo` and one thread. Times
+are milliseconds per fit from single runs. "Dogleg" is v3.3.1 with the analytic
+Jacobian and prominence ranking, but no stall detection.
+
+| Operation | Points | Modes | Dogleg evals | Dogleg ms | Final evals | Final ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| fit_frf | 256 | 2 | 501 | 13.5 | 10 | 0.53 |
+| fit_frf | 256 | 8 | 501 | 47.7 | 12 | 2.10 |
+| fit_frf | 1024 | 2 | 500 | 66.8 | 10 | 2.13 |
+| fit_frf | 1024 | 8 | 500 | 206 | 12 | 8.12 |
+| fit_frf | 4096 | 2 | 501 | 207 | 10 | 8.19 |
+| fit_frf | 4096 | 8 | 501 | 936 | 12 | 40.8 |
+| system_id | 256 | 2 | 764 | 1924 | 34 | 102 |
+| system_id | 1024 | 2 | 807 | 3766 | 39 | 192 |
+| system_id | 4096 | 2 | 802 | 7006 | 37 | 307 |
+
+Bounded fits still use the dogleg solver. Stall detection alone reduced its
+evaluations to 24 to 175 for `fit_frf` and 376 to 537 for `system_id` on the
+same data without bounds.
+
+Evaluating a model takes 6 us (256 frequencies, 2 modes) to 238 us (4096
+frequencies, 8 modes).
+
+### Profile observations
+
+These use the instrumentation described in [Profiling method](#profiling-method)
+and have the same caveats.
+
+- `fit_frf`, 4096 points and 8 modes: 54% of self ticks are in NONLIN's
+  Levenberg-Marquardt routine (including inlined factorization), 26% in the
+  Jacobian, and 16% in the model and residual evaluation.
+- `system_id`, 1024 samples: nearly all time is integration. Most is in diffeq
+  and the model equations; spectrum's input interpolation is 7%.
+
+Possible further improvements, not implemented:
+
+- Evaluate the system identification finite-difference columns in parallel.
+  This requires the model equations to be thread-safe.
+- Supply a stiffer or lower-accuracy integrator through `integrator` when the
+  default tolerances are more than the data warrants.

@@ -31,6 +31,7 @@ program test
     use spectrum_frequency_sweep_tests
     use spectrum_fft_tests
     use spectrum_controls_tests
+    use spectrum_modeling_tests
     implicit none
 
     ! Local Variables
@@ -178,6 +179,21 @@ program test
 
     local = test_controls_numerics()
     if (.not.local) flag = 44
+
+    local = test_regression_statistics()
+    if (.not.local) flag = 46
+
+    local = test_frf_models()
+    if (.not.local) flag = 47
+
+    local = test_fit_frf()
+    if (.not.local) flag = 48
+
+    local = test_linear_interpolator()
+    if (.not.local) flag = 49
+
+    local = test_siso_model_fit()
+    if (.not.local) flag = 50
 
     ! Output
     stop flag

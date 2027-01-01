@@ -10,6 +10,7 @@ set(spectrum_test_sources
     spectrum_frequency_sweep_tests.f90
     spectrum_fft_tests.f90
     spectrum_controls_tests.f90
+    spectrum_modeling_tests.f90
 )
 
 find_package(fortran_test_helper QUIET)
