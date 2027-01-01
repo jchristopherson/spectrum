@@ -4,5 +4,6 @@ set(SPECTRUM_CONTROLS_SOURCES
     ${dir}/spectrum_controls.f90
     ${dir}/spectrum_discrete_controls.f90
     ${dir}/spectrum_controls_tuning.f90
+    ${dir}/spectrum_stability.f90
     PARENT_SCOPE
 )

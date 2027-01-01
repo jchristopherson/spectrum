@@ -36,6 +36,7 @@ module spectrum
     use spectrum_controls
     use spectrum_discrete_controls
     use spectrum_controls_tuning
+    use spectrum_stability
     use spectrum_regression, only : regression_statistics, fit_controls, &
         iteration_behavior, calculate_regression_statistics
     use spectrum_frf_fit

@@ -146,6 +146,13 @@ set_target_properties(system_id_example PROPERTIES
     Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/system_id_example"
 )
 
+# Stability Example
+add_executable(stability_example stability_example.f90)
+target_link_libraries(stability_example spectrum ${fplot_LIBRARY})
+set_target_properties(stability_example PROPERTIES
+    Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/stability_example"
+)
+
 #
 if (${BUILD_SHARED_LIBS} AND WIN32)
     add_custom_command(
@@ -164,7 +171,7 @@ if (${BUILD_SHARED_LIBS} AND WIN32)
         $<TARGET_FILE_DIR:duffing_sweep_example>
         COMMAND_EXPAND_LISTS
     )
-    foreach(target frf_fit_example system_id_example)
+    foreach(target frf_fit_example system_id_example stability_example)
         add_custom_command(
             TARGET ${target}
             POST_BUILD

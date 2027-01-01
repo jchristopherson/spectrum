@@ -22,7 +22,14 @@
 !
 module spectrum_controls_tests
     !! Tests of the controls component.
-    use iso_fortran_env, only : real64
+    use iso_fortran_env, only : int32, real64
+    use spectrum, only : determine_local_stability, &
+        SPCTRM_HYPERBOLIC_FIXED_POINT_SINK, &
+        SPCTRM_HYPERBOLIC_FIXED_POINT_SOURCE, &
+        SPCTRM_HYPERBOLIC_FIXED_POINT_SADDLE, &
+        SPCTRM_NONHYPERBOLIC_FIXED_POINT_UNSTABLE, &
+        SPCTRM_NONHYPERBOLIC_FIXED_POINT_NEUTRALLY_STABLE, &
+        SPCTRM_NONHYPERBOLIC_FIXED_POINT_CENTER
     use spectrum, only : state_space, transfer_function, operator(*), lti_solve
     use spectrum, only : ss_excitation, discrete_state_space
     use spectrum, only : discrete_transfer_function, c2d, d2c, try_d2c
@@ -38,6 +45,7 @@ module spectrum_controls_tests
     public :: test_discrete_models
     public :: test_controller_tuning
     public :: test_controls_numerics
+    public :: test_local_stability
 
 contains
 ! ------------------------------------------------------------------------------
@@ -767,6 +775,101 @@ contains
         do i = 1, size(y)
             rst = rst .and. any(abs(x - y(i)) < 1.0d-8)
         end do
+    end function
+
+! ------------------------------------------------------------------------------
+    function test_local_stability() result(ok)
+        !! Tests every fixed-point classification, the returned eigenvalues,
+        !! the scale of the zero tolerance, and the tol argument.
+        logical :: ok
+            !! True if the test passes.
+
+        real(real64) :: a(2, 2), d(3, 3)
+        complex(real64) :: ev(2)
+
+        ok = .true.
+
+        ! Damped Duffing oscillator, x" + 0.1 x' + x - 5 x**3 = 0, at x = 0
+        ! and at x = sqrt(1/5)
+        a = matrix(0.0d0, 1.0d0, -1.0d0, -0.1d0)
+        call expect(a, SPCTRM_HYPERBOLIC_FIXED_POINT_SINK, "sink")
+        a = matrix(0.0d0, 1.0d0, 2.0d0, -0.1d0)
+        call expect(a, SPCTRM_HYPERBOLIC_FIXED_POINT_SADDLE, "saddle")
+        a = matrix(0.0d0, 1.0d0, -1.0d0, 0.5d0)
+        call expect(a, SPCTRM_HYPERBOLIC_FIXED_POINT_SOURCE, "source")
+
+        ! Centers, including large and small natural frequencies
+        a = matrix(1.0d0, 2.0d0, -5.0d0, -1.0d0)
+        call expect(a, SPCTRM_NONHYPERBOLIC_FIXED_POINT_CENTER, "center")
+        a = matrix(3.0d7, 5.0d7, -2.0d7, -3.0d7)
+        call expect(a, SPCTRM_NONHYPERBOLIC_FIXED_POINT_CENTER, "fast center")
+        a = matrix(0.0d0, 1.0d-20, -1.0d-20, 0.0d0)
+        call expect(a, SPCTRM_NONHYPERBOLIC_FIXED_POINT_CENTER, "slow center")
+        a = matrix(-1.0d-20, 0.0d0, 0.0d0, -2.0d-20)
+        call expect(a, SPCTRM_HYPERBOLIC_FIXED_POINT_SINK, "slow sink")
+
+        ! Zero eigenvalues are never centers
+        a = matrix(0.0d0, 1.0d0, 0.0d0, -2.0d0)
+        call expect(a, SPCTRM_NONHYPERBOLIC_FIXED_POINT_NEUTRALLY_STABLE, &
+            "free mass")
+        a = matrix(0.0d0, 1.0d0, 0.0d0, 0.0d0)
+        call expect(a, SPCTRM_NONHYPERBOLIC_FIXED_POINT_NEUTRALLY_STABLE, &
+            "double integrator")
+        a = 0.0d0
+        call expect(a, SPCTRM_NONHYPERBOLIC_FIXED_POINT_NEUTRALLY_STABLE, &
+            "zero matrix")
+        a = matrix(1.0d0, 0.0d0, 0.0d0, 0.0d0)
+        call expect(a, SPCTRM_NONHYPERBOLIC_FIXED_POINT_UNSTABLE, "unstable")
+
+        ! A center pair together with a decaying mode
+        d = 0.0d0
+        d(1, 2) = 1.0d0
+        d(2, 1) = -4.0d0
+        d(3, 3) = -1.0d0
+        if (determine_local_stability(d) /= &
+            SPCTRM_NONHYPERBOLIC_FIXED_POINT_NEUTRALLY_STABLE) then
+            ok = .false.
+            print "(A)", "TEST: local stability, mixed center"
+        end if
+
+        ! Eigenvalues are returned, and tol overrides the default
+        a = matrix(-1.0d-3, 2.0d0, -2.0d0, -1.0d-3)
+        if (determine_local_stability(a, ev = ev) /= &
+            SPCTRM_HYPERBOLIC_FIXED_POINT_SINK .or. .not.same_set(ev, &
+            [cmplx(-1.0d-3, 2.0d0, real64), &
+            cmplx(-1.0d-3, -2.0d0, real64)])) then
+            ok = .false.
+            print "(A)", "TEST: local stability, eigenvalues"
+        end if
+        if (determine_local_stability(a, tol = 1.0d-2) /= &
+            SPCTRM_NONHYPERBOLIC_FIXED_POINT_CENTER) then
+            ok = .false.
+            print "(A)", "TEST: local stability, tol"
+        end if
+
+    contains
+        pure function matrix(a11, a12, a21, a22) result(rst)
+            !! Builds a 2-by-2 matrix from its entries listed by row.
+            real(real64), intent(in) :: a11
+            real(real64), intent(in) :: a12
+            real(real64), intent(in) :: a21
+            real(real64), intent(in) :: a22
+            real(real64) :: rst(2, 2)
+
+            rst = reshape([a11, a21, a12, a22], [2, 2])
+        end function
+
+        subroutine expect(mat, flag, name)
+            !! Checks the classification of one matrix.
+            real(real64), intent(in) :: mat(:,:)
+            integer(int32), intent(in) :: flag
+            character(len=*), intent(in) :: name
+
+            if (determine_local_stability(mat) /= flag) then
+                ok = .false.
+                print "(A)", "TEST: local stability, " // name
+            end if
+        end subroutine
     end function
 
 ! ------------------------------------------------------------------------------

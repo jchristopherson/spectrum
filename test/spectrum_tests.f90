@@ -180,6 +180,9 @@ program test
     local = test_controls_numerics()
     if (.not.local) flag = 44
 
+    local = test_local_stability()
+    if (.not.local) flag = 45
+
     local = test_regression_statistics()
     if (.not.local) flag = 46
 

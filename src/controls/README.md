@@ -1,13 +1,15 @@
 ## Controls
 
-Continuous and discrete linear time-invariant (LTI) models, simulation, and
-controller tuning. Everything here is available through `use spectrum`.
+Continuous and discrete linear time-invariant (LTI) models, simulation,
+controller tuning, and fixed-point stability. Everything here is available
+through `use spectrum`.
 
 | Module | Contents |
 | --- | --- |
 | [spectrum_controls](spectrum_controls.f90) | `state_space`, `transfer_function` and `lti_solve`. |
 | [spectrum_discrete_controls](spectrum_discrete_controls.f90) | `discrete_state_space`, `discrete_transfer_function`, `c2d`, `d2c` and `try_d2c`. |
 | [spectrum_controls_tuning](spectrum_controls_tuning.f90) | `integral_state_feedback_controller` and `controller_optimizer`. |
+| [spectrum_stability](spectrum_stability.f90) | `determine_local_stability`. |
 | [spectrum_controls_core](spectrum_controls_core.f90) | Internal polynomial and matrix routines. |
 
 Invalid input to these routines stops the program with an `error stop` message.
@@ -65,6 +67,32 @@ of [NONLIN](https://github.com/jchristopherson/nonlin) and an analytic
 gradient. The starting gains must stabilize the loop. The ISE
 alone can favor arbitrarily large gains; a positive `control_weight` adds a
 penalty on the rate of change of $u$ to keep them practical.
+
+## Local stability
+`determine_local_stability` classifies a fixed point of $\dot{x} = f(x)$ from the
+eigenvalues of $A$, the Jacobian of $f$ at that point. For a linear model, pass
+the state matrix (`%A`) of a `state_space` model.
+
+```fortran
+flag = determine_local_stability(a, ev, tol)  ! ev and tol are optional
+```
+
+| Result (`SPCTRM_...`) | Real parts of the eigenvalues | Stability |
+| --- | --- | --- |
+| `HYPERBOLIC_FIXED_POINT_SINK` | All negative. | Asymptotically stable. |
+| `HYPERBOLIC_FIXED_POINT_SOURCE` | All positive. | Unstable. |
+| `HYPERBOLIC_FIXED_POINT_SADDLE` | Both signs, none zero. | Unstable. |
+| `NONHYPERBOLIC_FIXED_POINT_UNSTABLE` | At least one zero and one positive. | Unstable. |
+| `NONHYPERBOLIC_FIXED_POINT_CENTER` | All zero, with no zero eigenvalue. | Oscillatory in the linearization. |
+| `NONHYPERBOLIC_FIXED_POINT_NEUTRALLY_STABLE` | Any other case: at least one zero and none positive. | Not settled by the linearization. |
+
+A nonhyperbolic result does not determine the stability of a nonlinear system.
+Repeated eigenvalues on the imaginary axis are not tested for defectiveness, so
+even a linear system of this kind can drift without bound.
+
+A real part, or an eigenvalue, is treated as zero when its magnitude does not
+exceed `tol`. The default is $100 \epsilon \max_i |\lambda_i|$. Supply a larger
+value if the matrix comes from a numerical Jacobian.
 
 ## Examples
 Build the examples with `BUILD_SPECTRUM_EXAMPLES=ON`. Each one opens interactive
@@ -131,3 +159,20 @@ integral_state_feedback_example feedback.png
 ```
 
 ![Integral state feedback output and control effort](../../images/integral_state_feedback_example.png)
+
+### Fixed-point stability
+[stability_example](../../examples/stability_example.f90) classifies several
+dynamics matrices and the equilibria of a damped pendulum, then draws its phase
+portrait. Trajectories spiral into the sinks and turn away from the saddles.
+
+```fortran
+! Pendulum hanging at rest: x = [theta, theta']
+a = reshape([0.0d0, -g / l, 1.0d0, -c], [2, 2])
+flag = determine_local_stability(a, ev = ev)
+```
+
+```sh
+stability_example portrait.png
+```
+
+![Damped pendulum phase portrait with classified equilibria](../../images/stability_example.png)
