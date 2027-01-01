@@ -60,8 +60,9 @@ to a continuous or discrete plant. It reports closed-loop stability, computes
 the integral squared error (ISE) of the unit-step response without simulating,
 and builds the augmented closed-loop model.
 
-`controller_optimizer` minimizes the ISE over $K$ and $K_i$ with a BFGS method
-and an analytic gradient. The starting gains must stabilize the loop. The ISE
+`controller_optimizer` minimizes the ISE over $K$ and $K_i$ with the BFGS solver
+of [NONLIN](https://github.com/jchristopherson/nonlin) and an analytic
+gradient. The starting gains must stabilize the loop. The ISE
 alone can favor arbitrarily large gains; a positive `control_weight` adds a
 penalty on the rate of change of $u$ to keep them practical.
 

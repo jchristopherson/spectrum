@@ -35,6 +35,9 @@
                end do
             end do
          else
+            ! gfortran's loop vectorizer miscompiles this loop at -O3 (observed
+            ! with 15.2), corrupting inverse transforms, so disable it here.
+!GCC$ novector
             do k = 1, l1
                ti1 = cc(2, 1, k) - cc(2, 3, k)
                ti2 = cc(2, 1, k) + cc(2, 3, k)

@@ -187,6 +187,8 @@ Spectrum depends on the following libraries:
 - [BLAS](http://www.netlib.org/blas/)
 - [LAPACK](http://www.netlib.org/lapack/)
 - [LINALG v4.2.1](https://github.com/jchristopherson/linalg/tree/v4.2.1) (pinned by CMake and fpm)
+- [DIFFEQ v3.7.0](https://github.com/jchristopherson/diffeq/tree/v3.7.0) (pinned by CMake and fpm)
+- [NONLIN v3.3.1](https://github.com/jchristopherson/nonlin/tree/v3.3.1) (pinned by CMake and fpm)
 
 ## References
 1. Welch, P.D. (1967). The Use of Fast Fourier Transform for the Estimation of Power Spectra: A Method Based on Time Averaging Over Short, Modified Periodograms. IEEE Transactions on Audio and Electroacoustics, AU-15 (2): 70-73.

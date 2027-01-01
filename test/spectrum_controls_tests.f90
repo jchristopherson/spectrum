@@ -323,6 +323,8 @@ contains
         call opt%optimize(plant, ctrl, total, converged)
         call check(ok, converged .and. total < initial .and. &
             ctrl%is_stable(plant), "continuous optimization")
+        call check(ok, abs(total - cost_at(opt, ctrl, plant)) < &
+            1.0d-8 * total, "continuous optimized cost")
         call check(ok, stationary(opt, ctrl, plant), "continuous gradient")
 
         ctrl = integral_state_feedback_controller( &
@@ -330,6 +332,8 @@ contains
         call opt%optimize(dplant, ctrl, total, converged)
         call check(ok, converged .and. ctrl%is_stable(dplant), &
             "discrete optimization")
+        call check(ok, abs(total - cost_at_discrete(opt, ctrl, dplant)) < &
+            1.0d-8 * total, "discrete optimized cost")
         call check(ok, stationary_discrete(opt, ctrl, dplant), &
             "discrete gradient")
 
@@ -586,6 +590,27 @@ contains
         type(integral_state_feedback_controller), intent(in) :: ctrl
             !! The controller.
         type(state_space), intent(in) :: plant
+            !! The plant.
+        real(real64) :: rst
+            !! The cost.
+
+        type(controller_optimizer) :: single
+        type(integral_state_feedback_controller) :: work
+
+        single = opt
+        single%max_evaluations = 1
+        work = ctrl
+        call single%optimize(plant, work, rst)
+    end function
+
+! ------------------------------------------------------------------------------
+    function cost_at_discrete(opt, ctrl, plant) result(rst)
+        !! Evaluates the discrete optimizer cost without updating the gains.
+        type(controller_optimizer), intent(in) :: opt
+            !! The optimizer settings.
+        type(integral_state_feedback_controller), intent(in) :: ctrl
+            !! The controller.
+        type(discrete_state_space), intent(in) :: plant
             !! The plant.
         real(real64) :: rst
             !! The cost.

@@ -54,12 +54,33 @@ else()
     set(DIFFEQ_LIBRARIES diffeq::diffeq)
 endif()
 
+# NONLIN must follow DIFFEQ so that a shared AUTODIFF dependency is configured
+# as DIFFEQ requires.
+find_package(nonlin 3.3.1 QUIET)
+if (NOT nonlin_FOUND)
+    message(STATUS "NONLIN could not be found.  A reference version will be employed.")
+    FetchContent_Declare(
+        nonlin
+        GIT_REPOSITORY "https://github.com/jchristopherson/nonlin"
+        GIT_TAG v3.3.1
+    )
+    function(spectrum_fetch_nonlin)
+        set(BUILD_TESTING OFF)
+        FetchContent_MakeAvailable(nonlin)
+    endfunction()
+    spectrum_fetch_nonlin()
+    set(NONLIN_LIBRARIES nonlin)
+else()
+    set(NONLIN_LIBRARIES nonlin::nonlin)
+endif()
+
 # Build
 add_library(${PROJECT_NAME} ${SPECTRUM_SOURCES})
 target_link_libraries(
     ${PROJECT_NAME}
     PRIVATE
     ${LINALG_LIBRARIES}
+    ${NONLIN_LIBRARIES}
     PUBLIC
     ${DIFFEQ_LIBRARIES}
 )

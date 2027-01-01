@@ -824,3 +824,57 @@ step of iterative refinement reduced the error only to a few times 1e-6 in a
 `scipy` experiment, so it was not adopted. The optimizer also stops at
 different gains in this example; their exact ISE differs by 1.4e-6 relative.
 With a control weight the example's printed results are unchanged.
+
+## NONLIN optimizer
+
+The hand-written BFGS optimizer was then replaced by the BFGS solver of NONLIN.
+The measurements in this section were made with v3.3.0; spectrum now requires
+v3.3.1. The analytic cost and gradient are unchanged, and so is the time per
+evaluation (`ise` and `gradient_step` differ only by run-to-run noise).
+
+The wrapper in `spectrum_controls_tuning.f90` handles the following:
+
+- The first BFGS step is the negative gradient, so the scale of the cost sets
+  its length. The initial cost is scaled to `1e4`. This was first needed for an
+  absolute curvature threshold that v3.3.1 removed, but it is still used:
+  without it, problems without a control weight end at much higher ISE values.
+  Problems with a control weight would do as well or better without it.
+- The evaluation limit is only tested between line searches, so the cost
+  callback enforces it.
+- Unusable gains return a large finite cost. v3.3.1 also accepts an infinite
+  cost, but that changes the line search path, and the multistate tuning test
+  then failed to converge.
+- Convergence is judged by the wrapper, and the solver is restarted from the
+  best gains while the cost still decreases meaningfully.
+- The state shared with the callbacks is `volatile`. Without it, GNU Fortran
+  15.2.0 at `-O2` and `-O3` reused stale values after the solver returned.
+
+A comparison on the `integral_state_feedback_example` plant and stable random
+modal plants with 4, 8 and 16 states, at control weights 0, 0.01 and 1 and
+budgets of 20, 100 and 2000 evaluations, showed:
+
+- With a control weight and a budget of 100 or more, costs agree with the
+  former optimizer to within about 3e-4 relative, and to about seven digits at
+  2000 evaluations. Times are similar or shorter.
+- With a budget of 20 evaluations, either optimizer may be ahead. The new one
+  is often behind.
+- Without a control weight there is no finite minimizer, and results differ
+  widely. At 2000 evaluations the new optimizer reaches much lower ISE values,
+  with large gains, on the example and the 4- and 16-state plants, but a higher
+  one on the 8-state plant (0.61 against 0.54). At 100 evaluations it is better
+  on the example and the 16-state plant and worse on the other two.
+
+The `optimize` benchmark is limited to 20 evaluations, so its times describe a
+fixed amount of work and its results differ from the former optimizer.
+
+| Operation (microseconds) | 4 states | 16 states | 64 states |
+| --- | ---: | ---: | ---: |
+| optimize, before | 299.67 | 3179.50 | 51874.60 |
+| optimize, NONLIN | 322.83 | 2737.89 | 41268.35 |
+| optimize_disc, before | 344.69 | 3262.06 | 60352.70 |
+| optimize_disc, NONLIN | 341.80 | 2873.56 | 49556.03 |
+
+These times are from one run and should not be read as a speed-up: the two
+optimizers follow different paths. In the example the unweighted ISE now ends
+near 6e-4 instead of 6e-2; the accuracy figures in the previous section were
+measured with the former optimizer. The weighted results are unchanged.

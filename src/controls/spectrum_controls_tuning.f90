@@ -31,15 +31,23 @@ module spectrum_controls_tuning
     use spectrum_controls_core, only : solve_gramian
     use spectrum_controls, only : state_space
     use spectrum_discrete_controls, only : discrete_state_space
+    use nonlin_multi_var, only : fcnnvar, fcnnvar_helper, gradientfcn
+    use nonlin_optimize, only : bfgs
     implicit none
     private
     public :: integral_state_feedback_controller
     public :: controller_optimizer
 
-    real(real64), parameter :: SPCTRM_ARMIJO_FACTOR = 1.0d-4
-        !! The sufficient decrease factor of the line search.
-    integer, parameter :: SPCTRM_MAX_BACKTRACKS = 50
-        !! The maximum number of trial steps per line search.
+    real(real64), parameter :: SPCTRM_COST_SCALING = 1.0d4
+        !! The value that the initial cost, if at least one, is scaled to for
+        !! NONLIN.  The first BFGS step is the negative gradient, so this sets
+        !! its length.  A large value lets the search reach lower costs for
+        !! problems without a control weight, at some expense in speed of
+        !! convergence for weighted problems.
+    real(real64), parameter :: SPCTRM_UNSTABLE_PENALTY = &
+        1.0d3 * SPCTRM_COST_SCALING
+        !! The scaled cost reported to the optimizer for unusable gains.  The
+        !! scaled cost of any accepted gains is much smaller.
 
 ! ------------------------------------------------------------------------------
     type plant_data
@@ -82,6 +90,43 @@ module spectrum_controls_tuning
     end type
 
 ! ------------------------------------------------------------------------------
+    type optimizer_data
+        !! The state of a gain optimization shared with the NONLIN callbacks.
+        type(plant_data) :: plant
+            !! The plant.
+        type(loop_data) :: state
+            !! Intermediate results of the cost evaluation at `x`.
+        integer :: inputs = 0
+            !! The number of plant inputs, M.
+        integer :: evaluations = 0
+            !! The number of cost function evaluations performed.
+        integer :: max_evaluations = 0
+            !! The maximum number of cost function evaluations.
+        real(real64) :: weight = 0.0d0
+            !! The control rate weight.
+        real(real64) :: scale = 1.0d0
+            !! The divisor applied to the cost and gradient given to NONLIN.
+        real(real64), allocatable, dimension(:) :: x
+            !! The packed gains of the last cost evaluation.
+        real(real64) :: cost = 0.0d0
+            !! The cost at `x`.
+        real(real64), allocatable, dimension(:) :: best_x
+            !! The packed gains of the lowest cost found.
+        real(real64) :: best_cost = 0.0d0
+            !! The lowest cost found.
+        logical :: gradient_failed = .false.
+            !! True if a gradient could not be computed.
+    end type
+
+! ------------------------------------------------------------------------------
+    type optimizer_context
+        !! Passes `optimizer_data` through the `intent(in)` argument of the
+        !! NONLIN callbacks.
+        type(optimizer_data), pointer :: data => null()
+            !! The optimization state.
+    end type
+
+! ------------------------------------------------------------------------------
     type integral_state_feedback_controller
         !! Defines a state feedback controller with integral action of the
         !! form
@@ -118,10 +163,12 @@ module spectrum_controls_tuning
         !! `integral_state_feedback_controller` by minimizing the integral
         !! squared error of the closed-loop response to a unit step in every
         !! reference channel, plus an optional penalty on the control rate.
-        !! A BFGS method with an analytic (adjoint) gradient is employed.
+        !! The BFGS solver of the NONLIN library is employed with an analytic
+        !! (adjoint) gradient.
         real(real64) :: tolerance = 1.0d-10
-            !! The convergence tolerance, applied to the largest gradient
-            !! component relative to the cost and to the relative step size.
+            !! The convergence tolerance.  Convergence requires that no
+            !! component of the gradient exceed this value multiplied by the
+            !! larger of one and the cost.
         integer :: max_evaluations = 1000
             !! The maximum number of cost function evaluations.
         real(real64) :: control_weight = 0.0d0
@@ -348,9 +395,9 @@ end subroutine
 
 ! ------------------------------------------------------------------------------
 subroutine run_optimizer(this, plant, controller, fout, converged)
-    !! Minimizes the cost with respect to the gains using BFGS with a
-    !! backtracking (Armijo) line search.  Destabilizing trial gains have an
-    !! infinite cost and are therefore rejected by the line search.
+    !! Minimizes the cost with respect to the gains using the BFGS solver of
+    !! the NONLIN library.  The solver is restarted from the best gains found,
+    !! which resets its Hessian estimate, for as long as it reduces the cost.
     class(controller_optimizer), intent(in) :: this
         !! The optimizer settings.
     type(plant_data), intent(in) :: plant
@@ -362,12 +409,17 @@ subroutine run_optimizer(this, plant, controller, fout, converged)
     logical, intent(out), optional :: converged
         !! The convergence flag.
 
-    integer :: i, neval, nx, nback
-    logical :: done, identity, accepted
-    real(real64) :: f, ft, slope, alpha, alpha_new, ys
-    real(real64), allocatable, dimension(:) :: x, xt, g, gt, dir, s, y, hy
-    real(real64), allocatable, dimension(:,:) :: h
-    type(loop_data) :: state
+    logical :: done
+    real(real64) :: f, previous
+    real(real64), allocatable, dimension(:) :: x, g
+    ! The callbacks modify "data" through a pointer held by their intent(in)
+    ! argument.  VOLATILE stops the optimizer from reusing stale values.
+    type(optimizer_data), target, volatile :: data
+    type(optimizer_context) :: context
+    type(fcnnvar_helper) :: objective
+    type(bfgs) :: solver
+    procedure(fcnnvar), pointer :: cost_routine
+    procedure(gradientfcn), pointer :: gradient_routine
 
     if (this%control_weight < 0.0d0) &
         error stop "The control weight must not be negative."
@@ -377,137 +429,144 @@ subroutine run_optimizer(this, plant, controller, fout, converged)
 
     x = reshape(gain_matrix(controller%K, controller%Ki), &
         [size(controller%K) + size(controller%Ki)])
-    nx = size(x)
-    call objective(x, f)
-    if (ieee_is_finite(f)) call objective_gradient(x, g, f)
+
+    data%plant = plant
+    data%inputs = size(controller%K, 1)
+    data%weight = this%control_weight
+    data%max_evaluations = this%max_evaluations
+    context%data => data
+    call evaluate_cost(data%plant, &
+        reshape(x, [data%inputs, size(x) / data%inputs]), data%weight, f, &
+        data%state)
     if (.not.ieee_is_finite(f)) &
         error stop "The initial controller must stabilize the plant."
-    neval = 1
+    data%x = x
+    data%cost = f
+    data%evaluations = 1
+    data%scale = max(1.0d0, abs(f)) / SPCTRM_COST_SCALING
+    data%best_x = x
+    data%best_cost = f
 
-    allocate(h(nx, nx))
-    call reset_inverse_hessian()
-    done = .false.
+    cost_routine => optimizer_cost
+    gradient_routine => optimizer_gradient
+    call objective%set_fcn(cost_routine, size(x))
+    call objective%set_gradient_fcn(gradient_routine)
+    call solver%set_tolerance(this%tolerance * SPCTRM_COST_SCALING)
+    call solver%set_var_tolerance(this%tolerance)
+    call solver%set_max_fcn_evals(this%max_evaluations)
+
+    allocate(g(size(x)))
     do
-        if (maxval(abs(g)) <= this%tolerance * max(1.0d0, abs(f))) then
-            done = .true.
+        x = data%best_x
+        call optimizer_gradient(x, g, context)
+        if (data%gradient_failed) then
+            done = .false.
             exit
         end if
-        if (neval >= this%max_evaluations) exit
+        ! Convergence is judged here from the unscaled gradient
+        done = maxval(abs(g)) * data%scale <= &
+            this%tolerance * max(1.0d0, abs(data%best_cost))
+        if (done .or. data%evaluations >= this%max_evaluations) exit
 
-        dir = -matmul(h, g)
-        slope = dot_product(g, dir)
-        if (slope >= 0.0d0) then
-            call reset_inverse_hessian()
-            dir = -g
-            slope = -dot_product(g, g)
-        end if
-
-        alpha = 1.0d0
-        if (identity) alpha = min(1.0d0, 1.0d0 / maxval(abs(dir)))
-        do nback = 1, SPCTRM_MAX_BACKTRACKS
-            xt = x + alpha * dir
-            call objective(xt, ft)
-            neval = neval + 1
-            accepted = ft <= f + SPCTRM_ARMIJO_FACTOR * alpha * slope
-            ! The gradient is only needed for an accepted step
-            if (accepted) then
-                call objective_gradient(xt, gt, ft)
-                accepted = ieee_is_finite(ft)
-            end if
-            if (accepted) exit
-            if (neval >= this%max_evaluations) exit
-            alpha_new = 0.5d0 * alpha
-            if (ieee_is_finite(ft)) alpha_new = -slope * alpha**2 / &
-                (2.0d0 * (ft - f - slope * alpha))
-            alpha = min(0.5d0 * alpha, max(0.1d0 * alpha, alpha_new))
-        end do
-
-        if (.not.accepted) then
-            if (neval >= this%max_evaluations) exit
-            if (identity) then
-                ! No further decrease is attainable in finite precision
-                done = maxval(abs(g)) <= &
-                    sqrt(this%tolerance) * max(1.0d0, abs(f))
-                exit
-            end if
-            call reset_inverse_hessian()
-            cycle
-        end if
-
-        s = xt - x
-        y = gt - g
-        x = xt
-        f = ft
-        g = gt
-        if (maxval(abs(s)) <= this%tolerance * max(1.0d0, maxval(abs(x)))) then
-            done = .true.
+        previous = data%best_cost
+        call solver%solve(objective, x, args = context)
+        if (previous - data%best_cost <= &
+            this%tolerance * max(1.0d0, abs(data%best_cost))) &
+        then
+            ! No further meaningful decrease is attainable
+            done = maxval(abs(g)) * data%scale <= &
+                sqrt(this%tolerance) * max(1.0d0, abs(data%best_cost)) .and. &
+                data%evaluations < this%max_evaluations
             exit
-        end if
-
-        ys = dot_product(y, s)
-        if (ys > 0.0d0) then
-            if (identity) then
-                h = (ys / dot_product(y, y)) * h
-                identity = .false.
-            end if
-            hy = matmul(h, y)
-            do i = 1, nx
-                h(:,i) = h(:,i) + &
-                    ((ys + dot_product(y, hy)) / ys**2) * s * s(i) - &
-                    (hy * s(i) + s * hy(i)) / ys
-            end do
         end if
     end do
 
-    call unpack_gains(x, controller%K, controller%Ki)
-    if (present(fout)) fout = f
+    call unpack_gains(data%best_x, controller%K, controller%Ki)
+    if (present(fout)) fout = data%best_cost
     if (present(converged)) converged = done
+end subroutine
 
-contains
-    subroutine objective(v, cost)
-        !! Evaluates the cost for the packed gains, updating `state`.
-        real(real64), intent(in), dimension(:) :: v
-            !! The packed gain matrix [K, Ki].
-        real(real64), intent(out) :: cost
-            !! The cost.
+! ------------------------------------------------------------------------------
+function optimizer_cost(x, args) result(f)
+    !! Evaluates the cost, divided by the cost of the initial gains, for
+    !! NONLIN.  Gains that cannot be used, and any request beyond the
+    !! evaluation budget, return a finite penalty that the line search rejects.
+    !! A finite value keeps the penalized trial in the line search model.
+    real(real64), intent(in), dimension(:) :: x
+        !! The packed gain matrix [K, Ki].
+    class(*), intent(in), optional :: args
+        !! The `optimizer_context` of the optimization.
+    real(real64) :: f
+        !! The scaled cost.
 
-        integer :: m
+    real(real64) :: cost
+    type(optimizer_data), pointer :: data
 
-        m = size(controller%K, 1)
-        call evaluate_cost(plant, reshape(v, [m, size(v) / m]), &
-            this%control_weight, cost, state)
-    end subroutine
+    f = SPCTRM_UNSTABLE_PENALTY
+    if (.not.all(ieee_is_finite(x))) return
+    select type (args)
+    class is (optimizer_context)
+        data => args%data
+    class default
+        return
+    end select
 
-    subroutine objective_gradient(v, grad, cost)
-        !! Evaluates the gradient at the gains last passed to `objective`.
-        real(real64), intent(in), dimension(:) :: v
-            !! The packed gain matrix [K, Ki].
-        real(real64), intent(out), allocatable, dimension(:) :: grad
-            !! The gradient.
-        real(real64), intent(inout) :: cost
-            !! Set to infinity if the gradient cannot be computed.
+    if (any(abs(x - data%x) > 0.0d0)) then
+        if (data%evaluations >= data%max_evaluations) return
+        data%evaluations = data%evaluations + 1
+        call evaluate_cost(data%plant, &
+            reshape(x, [data%inputs, size(x) / data%inputs]), data%weight, &
+            cost, data%state)
+        data%x = x
+        data%cost = cost
+        if (cost < data%best_cost) then
+            data%best_cost = cost
+            data%best_x = x
+        end if
+    end if
+    if (ieee_is_finite(data%cost)) &
+        f = min(data%cost / data%scale, SPCTRM_UNSTABLE_PENALTY)
+end function
 
-        integer :: m
-        logical :: ok
-        real(real64), allocatable, dimension(:,:) :: dg
+! ------------------------------------------------------------------------------
+subroutine optimizer_gradient(x, g, args)
+    !! Evaluates the gradient of the scaled cost for NONLIN.  The intermediate
+    !! results of the last cost evaluation are reused when they apply to `x`.
+    !! A gradient that cannot be computed is returned as zero, which stops the
+    !! solver, and is recorded as a failure.
+    real(real64), intent(in), dimension(:) :: x
+        !! The packed gain matrix [K, Ki].
+    real(real64), intent(out), dimension(:) :: g
+        !! The gradient.
+    class(*), intent(in), optional :: args
+        !! The `optimizer_context` of the optimization.
 
-        m = size(controller%K, 1)
-        call evaluate_gradient(plant, reshape(v, [m, size(v) / m]), &
-            this%control_weight, state, dg, ok)
-        grad = reshape(dg, [size(v)])
-        if (.not.ok) cost = ieee_value(cost, ieee_positive_inf)
-    end subroutine
+    logical :: ok
+    real(real64), allocatable, dimension(:,:) :: gains, dg
+    type(optimizer_data), pointer :: data
 
-    subroutine reset_inverse_hessian()
-        !! Resets the inverse Hessian estimate to the identity.
-        integer :: j
+    g = 0.0d0
+    select type (args)
+    class is (optimizer_context)
+        data => args%data
+    class default
+        return
+    end select
 
-        h = 0.0d0
-        do j = 1, nx
-            h(j,j) = 1.0d0
-        end do
-        identity = .true.
-    end subroutine
+    gains = reshape(x, [data%inputs, size(x) / data%inputs])
+    if (any(abs(x - data%x) > 0.0d0)) then
+        call evaluate_cost(data%plant, gains, data%weight, data%cost, &
+            data%state)
+        data%x = x
+    end if
+    ok = ieee_is_finite(data%cost)
+    if (ok) call evaluate_gradient(data%plant, gains, data%weight, &
+        data%state, dg, ok)
+    if (ok) then
+        g = reshape(dg, [size(x)]) / data%scale
+    else
+        data%gradient_failed = .true.
+    end if
 end subroutine
 
 ! ------------------------------------------------------------------------------

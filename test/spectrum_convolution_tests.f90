@@ -78,4 +78,42 @@ function test_convolution() result(rst)
     end if
 end function
 
+function test_convolution_lengths() result(rst)
+    !! Compares FFT-based convolution against the direct convolution sum for
+    !! transform lengths that exercise the radix-4 FFT butterflies.  Failures
+    !! caused by compiler miscompilation only appear in optimized builds.
+    logical :: rst
+        !! True if all lengths agree; else, false.
+
+    ! Local Variables
+    integer(int32), parameter :: lengths(6) = [4, 8, 12, 36, 108, 256]
+    integer(int32) :: i, j, k, n, nx
+    real(real64), allocatable, dimension(:) :: x, y, expected, computed
+    character(len = 16) :: label
+
+    ! Initialization
+    rst = .true.
+
+    ! Process
+    do i = 1, size(lengths)
+        n = lengths(i)
+        nx = n - 2
+        y = [2.0d0, -1.0d0, 0.5d0]
+        x = [(sin(1.1d0 * j), j = 1, nx)]
+        expected = [(0.0d0, j = 1, n)]
+        do j = 1, nx
+            do k = 1, size(y)
+                expected(j + k - 1) = expected(j + k - 1) + x(j) * y(k)
+            end do
+        end do
+        computed = convolve(x, y)
+        if (.not.assert(expected, computed, 1.0d-10)) then
+            rst = .false.
+            write(label, '(I0)') n
+            print '(A)', "TEST FAILED: test_convolution_lengths " // &
+                trim(label)
+        end if
+    end do
+end function
+
 end module

@@ -62,6 +62,9 @@ program test
     local = test_convolution()
     if (.not.local) flag = 5
 
+    local = test_convolution_lengths()
+    if (.not.local) flag = 45
+
     local = test_spectrogram()
     if (.not.local) flag = 6
 
