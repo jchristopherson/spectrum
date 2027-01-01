@@ -25,6 +25,8 @@ module spectrum_periodogram
     use spectrum_windows
     use spectrum_routines
     use fftpack
+    use spectrum_spectral_core, only : window_cache, cache_window, &
+        transform_windowed_segment
     implicit none
     private
     public :: psd
@@ -32,39 +34,7 @@ module spectrum_periodogram
     public :: periodogram
     public :: cross_periodogram
 
-    type :: window_cache
-        !! Window coefficients and coherent gain for one estimator call.
-        real(real64), allocatable, dimension(:) :: weights
-            !! Coefficients in zero-based evaluation order.
-        real(real64) :: total
-            !! Sum of the coefficients.
-        real(real64) :: gain
-            !! Window length divided by total, or zero when total is tiny.
-    end type
-
 contains
-! ------------------------------------------------------------------------------
-pure function cache_window(win) result(cache)
-    !! Evaluates a window once for reuse across all Welch segments.
-    !! The caller must provide a window with a positive size.
-    class(window), intent(in) :: win
-        !! Window whose coefficients are evaluated at indices 0 to size - 1.
-    type(window_cache) :: cache
-        !! Allocated coefficients, their sum, and the coherent gain.
-    integer(int32) :: i
-
-    allocate(cache%weights(win%size))
-    cache%total = 0.0d0
-    cache%gain = 0.0d0
-    do i = 1, win%size
-        cache%weights(i) = win%evaluate(i - 1)
-        cache%total = cache%total + cache%weights(i)
-    end do
-    if (.not. (abs(cache%total) <= tiny(1.0d0))) then
-        cache%gain = win%size / cache%total
-    end if
-end function
-
 ! ------------------------------------------------------------------------------
 pure function psd(win, x, fs, nfft) result(rst)
     !! Computes the power spectral density (PSD) of a signal via Welch's
@@ -331,7 +301,7 @@ pure subroutine periodogram_driver(win, x, xfrm, fs, nfft, work, initxfrm, &
     real(real64), intent(out) :: xfrm(:)    ! size = m = (nfft + 1) / 2 or nfft / 2 + 1
     real(real64), intent(in), optional :: fs
     integer(int32), intent(in), optional :: nfft ! defaults to n, must be at least n
-    real(real64), intent(out), optional, target :: work(:)  ! size = 3 * nfft + 15
+    real(real64), intent(inout), optional, target :: work(:)  ! size = 3 * nfft + 15
     logical, intent(in), optional :: initxfrm
     complex(real64), intent(out), optional, target :: cwork(:)  ! size = m
     type(window_cache), intent(in), optional :: cache
@@ -340,7 +310,7 @@ pure subroutine periodogram_driver(win, x, xfrm, fs, nfft, work, initxfrm, &
     ! Local Variables
     logical :: init
     integer(int32) :: i, j, nx, nxfrm, nf, lw, lwork
-    real(real64) :: wval, wsum, scale, fac, df
+    real(real64) :: wval, wsum, fac, df
     real(real64), allocatable, target, dimension(:) :: wdef
     real(real64), pointer, dimension(:) :: w, xw
     complex(real64), allocatable, target, dimension(:) :: cwdef
@@ -361,14 +331,6 @@ pure subroutine periodogram_driver(win, x, xfrm, fs, nfft, work, initxfrm, &
     else
         init = .true.
     end if
-    if (nx == 1) then
-        scale = 1.0d0
-    else if (mod(nx, 2) == 0) then
-        scale = 2.0d0 / nx
-    else
-        scale = 2.0d0 / (nx - 1.0d0)
-    end if
-
     ! Input Checking
     if (win%size /= nx) return
     if (size(xfrm) /= nxfrm) return
@@ -415,13 +377,7 @@ pure subroutine periodogram_driver(win, x, xfrm, fs, nfft, work, initxfrm, &
     if (nf > nx) xw(nx+1:nf) = 0.0d0
 
     ! Compute the transform
-    call dfftf(nf, xw, w)
-    cw = unpack_real_transform(xw, fac * scale)
-
-    if (nf > 1) then
-        cw(1) = 0.5d0 * cw(1)
-        if (mod(nf, 2) == 0) cw(nxfrm) = 0.5d0 * cw(nxfrm)
-    end if
+    call transform_windowed_segment(xw, w, nx, fac, cw)
 
     ! Compute the power from the windowed transform
     xfrm = real(cw * conjg(cw))
@@ -442,7 +398,7 @@ pure subroutine cross_periodogram_driver(win, x, y, xfrm, fs, nfft, work, &
     complex(real64), intent(out) :: xfrm(:)    ! size = m = (nfft + 1) / 2 or nfft / 2 + 1
     real(real64), intent(in), optional :: fs
     integer(int32), intent(in), optional :: nfft ! defaults to n, must be at least n
-    real(real64), intent(out), optional, target :: work(:)  ! size = 4 * nfft + 15
+    real(real64), intent(inout), optional, target :: work(:)  ! size = 4 * nfft + 15
     logical, intent(in), optional :: initxfrm
     complex(real64), intent(out), optional, target :: cwork(:)  ! size = 2 * m
     type(window_cache), intent(in), optional :: cache
@@ -451,7 +407,7 @@ pure subroutine cross_periodogram_driver(win, x, y, xfrm, fs, nfft, work, &
     ! Local Variables
     logical :: init
     integer(int32) :: i, j, nx, ny, nxfrm, nf, lw, lwork
-    real(real64) :: wval, wsum, scale, fac, df
+    real(real64) :: wval, wsum, fac, df
     real(real64), allocatable, target, dimension(:) :: wdef
     real(real64), pointer, dimension(:) :: w, xw, yw
     complex(real64), allocatable, target, dimension(:) :: cwdef
@@ -473,14 +429,6 @@ pure subroutine cross_periodogram_driver(win, x, y, xfrm, fs, nfft, work, &
     else
         init = .true.
     end if
-    if (nx == 1) then
-        scale = 1.0d0
-    else if (mod(nx, 2) == 0) then
-        scale = 2.0d0 / nx
-    else
-        scale = 2.0d0 / (nx - 1.0d0)
-    end if
-
     ! Input Checking
     if (nx /= ny) return
     if (win%size /= nx) return
@@ -537,19 +485,8 @@ pure subroutine cross_periodogram_driver(win, x, y, xfrm, fs, nfft, work, &
     end if
 
     ! Compute the transforms
-    call dfftf(nf, xw, w)
-    call dfftf(nf, yw, w)
-    cx = unpack_real_transform(xw, fac * scale)
-    cy = unpack_real_transform(yw, fac * scale)
-
-    if (nf > 1) then
-        cx(1) = 0.5d0 * cx(1)
-        cy(1) = 0.5d0 * cy(1)
-        if (mod(nf, 2) == 0) then
-            cx(nxfrm) = 0.5d0 * cx(nxfrm)
-            cy(nxfrm) = 0.5d0 * cy(nxfrm)
-        end if
-    end if
+    call transform_windowed_segment(xw, w, nx, fac, cx)
+    call transform_windowed_segment(yw, w, nx, fac, cy)
 
     ! Compute the cross spectrum
     xfrm = cx * conjg(cy)

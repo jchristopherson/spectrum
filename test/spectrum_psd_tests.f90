@@ -50,6 +50,56 @@ pure function evaluate_test_window(this, bin) result(value)
 end function
 
 ! ------------------------------------------------------------------------------
+function test_shared_spectral_transform() result(rst)
+    !! Compares windowed periodograms with independently transformed segments.
+    logical :: rst
+        !! True when odd/even and padded transforms agree.
+    integer(int32) :: n, nf, k, i
+    real(real64) :: gain, scale
+    real(real64), allocatable :: x(:), y(:), weights(:), p(:)
+    complex(real64), allocatable :: tx(:), ty(:), c(:)
+    type(parameterized_test_window) :: win
+
+    rst = .true.
+    do n = 7, 8
+        win%size = n
+        win%slope = 0.7d0
+        allocate(x(n), y(n), weights(n))
+        do i = 1, n
+            x(i) = sin(0.37d0 * i) + 0.03d0 * i
+            y(i) = cos(0.19d0 * i) - 0.02d0 * i
+            weights(i) = win%evaluate(i - 1)
+        end do
+        gain = n / sum(weights)
+        if (mod(n, 2) == 0) then
+            scale = 2.0d0 / n
+        else
+            scale = 2.0d0 / (n - 1.0d0)
+        end if
+        do k = 1, 3
+            nf = n
+            if (k == 2) nf = n + 3
+            if (k == 3) nf = n + 4
+            tx = rfft(weights * x, nf) * (gain * scale)
+            ty = rfft(weights * y, nf) * (gain * scale)
+            tx(1) = 0.5d0 * tx(1)
+            ty(1) = 0.5d0 * ty(1)
+            if (mod(nf, 2) == 0) then
+                tx(size(tx)) = 0.5d0 * tx(size(tx))
+                ty(size(ty)) = 0.5d0 * ty(size(ty))
+            end if
+            p = periodogram(win, x, nfft=nf)
+            c = cross_periodogram(win, x, y, nfft=nf)
+            if (maxval(abs(p - real(tx * conjg(tx), real64))) > 1.0d-11) &
+                rst = .false.
+            if (maxval(abs(c - tx * conjg(ty))) > 1.0d-11) rst = .false.
+        end do
+        deallocate(x, y, weights)
+    end do
+    if (.not.rst) print '(A)', 'TEST FAILED: test_shared_spectral_transform'
+end function
+
+! ------------------------------------------------------------------------------
 function test_cached_windows() result(rst)
     !! Compares cached Welch and STFT results with uncached segment references.
     !! Covers custom window changes, odd and even sizes, and zero padding.

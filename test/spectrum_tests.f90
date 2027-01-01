@@ -46,6 +46,9 @@ program test
     local = test_cached_windows()
     if (.not.local) flag = 34
 
+    local = test_shared_spectral_transform()
+    if (.not.local) flag = 37
+
     local = test_periodogram()
     if (.not.local) flag = 2
 
@@ -111,6 +114,9 @@ program test
 
     local = test_mimo_transfer_function()
     if (.not.local) flag = 21
+
+    local = test_shared_transfer()
+    if (.not.local) flag = 36
 
     local = test_frf_sweep()
     if (.not.local) flag = 31

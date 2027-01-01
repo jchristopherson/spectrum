@@ -37,6 +37,26 @@ add_test(
     COMMAND $<TARGET_FILE:spectrum_tests>
 )
 
+add_executable(spectrum_tf_error_test spectrum_tf_error_test.f90)
+target_link_libraries(spectrum_tf_error_test PRIVATE spectrum)
+foreach(scenario siso-size mimo-size siso-window mimo-window
+    siso-overlap-h1 siso-overlap-h2)
+    if (scenario MATCHES "window")
+        set(expected "window gain is zero")
+    elseif (scenario MATCHES "overlap")
+        set(expected "incompatible overlaps")
+    else()
+        set(expected "invalid size")
+    endif()
+    add_test(
+        NAME spectrum_tf_error_${scenario}
+        COMMAND ${CMAKE_COMMAND}
+        "-DEXECUTABLE=$<TARGET_FILE:spectrum_tf_error_test>"
+        "-DSCENARIO=${scenario}" "-DEXPECTED=${expected}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/check_tf_error.cmake"
+    )
+endforeach()
+
 if (${BUILD_SHARED_LIBS} AND WIN32)
     add_custom_command(
         TARGET spectrum_tests
@@ -44,6 +64,13 @@ if (${BUILD_SHARED_LIBS} AND WIN32)
         COMMAND ${CMAKE_COMMAND} -E copy 
         $<TARGET_RUNTIME_DLLS:spectrum_tests> 
         $<TARGET_FILE_DIR:spectrum_tests>
+        COMMAND_EXPAND_LISTS
+    )
+    add_custom_command(
+        TARGET spectrum_tf_error_test POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy
+        $<TARGET_RUNTIME_DLLS:spectrum_tf_error_test>
+        $<TARGET_FILE_DIR:spectrum_tf_error_test>
         COMMAND_EXPAND_LISTS
     )
 endif()

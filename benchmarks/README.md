@@ -554,3 +554,99 @@ $env:SPECTRUM_PROFILE_OUTPUT = Join-Path (Get-Location) 'build\frf-profile.csv'
 These results cover only one window, highly correlated channel signals, and
 one simple ODE. Different channel counts, noise, windows, `nfft`, solver
 tolerances and realistic models may have different performance.
+
+## Shared-transform investigation
+
+An isolated experimental replacement was linked into the same benchmark; it
+was **not** incorporated into the library. It evaluates the window and
+initializes the FFT once per transfer call, transforms each input and output
+once per segment, and accumulates the same pairwise H1/H2 cross and power
+spectra. Only one segment's channel FFTs are held at a time. Consequently the
+results include effects of window and FFT-plan reuse as well as FFT sharing;
+they do not isolate the cost of each change.
+
+For each segment, the current SISO implementation performs three forward
+FFTs, versus two in the prototype. For a 4-input/4-output MIMO call the counts
+are 48 versus 8. The prototype also needs temporary storage for the per-channel
+spectra, in addition to the pairwise output and power accumulators.
+
+The table gives the arithmetic mean of two uninstrumented benchmark runs per
+version. Runs were ordered baseline, prototype, prototype, baseline on the
+same machine and configuration as the frequency-response baseline above.
+Each run reports the median of five calibrated batches. The machine was shared
+and unpinned; these are exploratory measurements, not guaranteed speedups.
+
+| Operation | Channels | Window | Baseline us | Prototype us | Ratio |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| siso_h1 | 1 | 256 | 73.846 | 46.831 | 1.58x |
+| siso_h2 | 1 | 256 | 70.741 | 47.767 | 1.48x |
+| mimo_h1 | 2 | 256 | 291.205 | 100.799 | 2.89x |
+| mimo_h2 | 2 | 256 | 281.750 | 108.653 | 2.59x |
+| mimo_h1 | 4 | 256 | 1160.536 | 234.971 | 4.94x |
+| mimo_h2 | 4 | 256 | 1132.869 | 251.077 | 4.51x |
+| siso_h1 | 1 | 1024 | 318.610 | 214.613 | 1.48x |
+| siso_h2 | 1 | 1024 | 300.664 | 228.419 | 1.32x |
+| mimo_h1 | 2 | 1024 | 1219.001 | 482.293 | 2.53x |
+| mimo_h2 | 2 | 1024 | 1211.668 | 463.216 | 2.62x |
+| mimo_h1 | 4 | 1024 | 5056.667 | 1020.178 | 4.96x |
+| mimo_h2 | 4 | 1024 | 4975.748 | 1065.374 | 4.67x |
+
+The benchmark's gain and quadrature-phase checks passed for both versions.
+A separate bounds-checked comparison used independent deterministic channels,
+H1 and H2, Hann and Hamming windows of 31 and 32 samples, odd/even padded
+FFTs, 3- and 713-sample signals, both 2-by-3 and 3-by-2 MIMO layouts, zero
+inputs or outputs, and scales of `1e-153` and `1e150`. The maximum observed
+`abs(prototype - original) / (1 + abs(original))` was zero for those cases.
+This limited comparison does not prove equivalence for all inputs.
+
+The investigation recommended factoring the existing spectral transform
+logic into a shared implementation and adding permanent tests for arbitrary
+windows, default and padded `nfft`, odd/even endpoint scaling, small
+denominators, and unequal SISO signal lengths. It also identified the need to
+preserve estimator direction, averaging order, zero-denominator behavior and
+the existing pairwise MIMO semantics. The experimental source and comparison
+driver were kept as session artifacts, not production-ready library code.
+
+## Shared-transform implementation
+
+The library now shares window caching and windowed real-transform scaling
+between the periodogram routines and transfer estimators. Equal-length SISO
+and MIMO calls transform each channel once per Welch segment and reuse those
+FFTs for the pairwise cross spectra and H1/H2 power spectra. Only the current
+segment's channel transforms are retained. The transfer estimators still use
+the same pairwise formulas, averaging order and zero-denominator checks.
+
+Unequal-length SISO calls retain their prior separate PSD/CSD overlap
+schedules when those schedules are safe. If the cross-spectrum schedule would
+read past the second signal, the call now reports an error instead. Invalid
+signal/FFT sizes and windows with negligible coherent gain also cause
+`error stop`; mismatched MIMO sample counts and empty channel dimensions
+continue to return an unallocated result.
+
+The table compares the two earlier baseline runs from the investigation above
+with two subsequent runs of the implemented code, on the same machine and
+configuration. Each entry is the arithmetic mean of two per-run five-batch
+medians, in microseconds per call. The runs were not interleaved, and the
+machine was shared and unpinned; repeat them before drawing firm conclusions.
+The speedup column is baseline divided by implemented time.
+
+| Operation | Channels | Window | Baseline us | Implemented us | Speedup |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| siso_h1 | 1 | 256 | 73.846 | 47.152 | 1.57x |
+| siso_h2 | 1 | 256 | 70.741 | 49.283 | 1.44x |
+| mimo_h1 | 2 | 256 | 291.205 | 101.197 | 2.88x |
+| mimo_h2 | 2 | 256 | 281.750 | 102.564 | 2.75x |
+| mimo_h1 | 4 | 256 | 1160.536 | 227.437 | 5.10x |
+| mimo_h2 | 4 | 256 | 1132.869 | 244.745 | 4.63x |
+| siso_h1 | 1 | 1024 | 318.610 | 207.072 | 1.54x |
+| siso_h2 | 1 | 1024 | 300.664 | 206.492 | 1.46x |
+| mimo_h1 | 2 | 1024 | 1219.001 | 460.805 | 2.65x |
+| mimo_h2 | 2 | 1024 | 1211.668 | 486.068 | 2.49x |
+| mimo_h1 | 4 | 1024 | 5056.667 | 1073.875 | 4.71x |
+| mimo_h2 | 4 | 1024 | 4975.748 | 1079.429 | 4.61x |
+
+The release benchmark's gain and phase checks passed. Bounds-checked tests
+also compare SISO and non-square MIMO estimates against separate PSD/CSD
+calculations, including custom windows, odd/even and padded transforms,
+strided inputs, unequal SISO lengths and zero or very small signals. The
+shared periodogram transform is separately checked against `rfft`.
