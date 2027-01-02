@@ -1,6 +1,6 @@
 ! MIT License
 !
-! Copyright (c) 2023-2026 Jason Christopherson
+! Copyright (c) 2023-2027 Jason Christopherson
 !
 ! Permission is hereby granted, free of charge, to any person obtaining a copy
 ! of this software and associated documentation files (the "Software"), to deal
@@ -26,8 +26,155 @@ module spectrum_psd_tests
     use fortran_test_helper
     implicit none
 
+    type, extends(window) :: parameterized_test_window
+        !! Nonconstant window with a configurable shape for cache tests.
+        real(real64) :: slope
+            !! Coefficient controlling the quadratic variation over the window.
+    contains
+        procedure :: evaluate => evaluate_test_window
+    end type
+
 contains
 
+! ------------------------------------------------------------------------------
+pure function evaluate_test_window(this, bin) result(value)
+    !! Evaluates the configurable test window at a zero-based index.
+    class(parameterized_test_window), intent(in) :: this
+        !! Window providing the size and slope.
+    integer(int32), intent(in) :: bin
+        !! Index from zero through size - 1.
+    real(real64) :: value
+        !! Window coefficient at bin.
+
+    value = 1.0d0 + this%slope * (real(bin, real64) / this%size)**2
+end function
+
+! ------------------------------------------------------------------------------
+function test_shared_spectral_transform() result(rst)
+    !! Compares windowed periodograms with independently transformed segments.
+    logical :: rst
+        !! True when odd/even and padded transforms agree.
+    integer(int32) :: n, nf, k, i
+    real(real64) :: gain, scale
+    real(real64), allocatable :: x(:), y(:), weights(:), p(:)
+    complex(real64), allocatable :: tx(:), ty(:), c(:)
+    type(parameterized_test_window) :: win
+
+    rst = .true.
+    do n = 7, 8
+        win%size = n
+        win%slope = 0.7d0
+        allocate(x(n), y(n), weights(n))
+        do i = 1, n
+            x(i) = sin(0.37d0 * i) + 0.03d0 * i
+            y(i) = cos(0.19d0 * i) - 0.02d0 * i
+            weights(i) = win%evaluate(i - 1)
+        end do
+        gain = n / sum(weights)
+        if (mod(n, 2) == 0) then
+            scale = 2.0d0 / n
+        else
+            scale = 2.0d0 / (n - 1.0d0)
+        end if
+        do k = 1, 3
+            nf = n
+            if (k == 2) nf = n + 3
+            if (k == 3) nf = n + 4
+            tx = rfft(weights * x, nf) * (gain * scale)
+            ty = rfft(weights * y, nf) * (gain * scale)
+            tx(1) = 0.5d0 * tx(1)
+            ty(1) = 0.5d0 * ty(1)
+            if (mod(nf, 2) == 0) then
+                tx(size(tx)) = 0.5d0 * tx(size(tx))
+                ty(size(ty)) = 0.5d0 * ty(size(ty))
+            end if
+            p = periodogram(win, x, nfft=nf)
+            c = cross_periodogram(win, x, y, nfft=nf)
+            if (maxval(abs(p - real(tx * conjg(tx), real64))) > 1.0d-11) &
+                rst = .false.
+            if (maxval(abs(c - tx * conjg(ty))) > 1.0d-11) rst = .false.
+        end do
+        deallocate(x, y, weights)
+    end do
+    if (.not.rst) print '(A)', 'TEST FAILED: test_shared_spectral_transform'
+end function
+
+! ------------------------------------------------------------------------------
+function test_cached_windows() result(rst)
+    !! Compares cached Welch and STFT results with uncached segment references.
+    !! Covers custom window changes, odd and even sizes, and zero padding.
+    logical :: rst
+        !! True when all computed spectra and segment offsets match.
+    integer(int32), parameter :: lengths(2) = [7, 8]
+    real(real64), parameter :: fs = 12.5d0, tol = 1.0d-11
+    integer(int32) :: w, scenario, n, nf, nx, nk, i, j
+    real(real64) :: total
+    real(real64), allocatable, dimension(:) :: x, y, sx, sy, weights
+    real(real64), allocatable, dimension(:) :: expected_p, actual_p
+    complex(real64), allocatable, dimension(:) :: expected_c, actual_c
+    complex(real64), allocatable, dimension(:) :: expected_stft
+    type(parameterized_test_window) :: win
+    type(stft_result) :: actual_stft
+
+    rst = .true.
+    do w = 1, size(lengths)
+        n = lengths(w)
+        nf = n + 4
+        win%size = n
+        do scenario = 1, 3
+            select case (scenario)
+            case (1)
+                nx = n - 2
+            case (2)
+                nx = n
+            case (3)
+                nx = 4 * n + 3
+            end select
+            win%slope = 0.3d0 * scenario
+            allocate(x(nx), y(nx), sx(n), sy(n), weights(n))
+            do i = 1, nx
+                x(i) = sin(0.37d0 * i) + 0.02d0 * i
+                y(i) = cos(0.21d0 * i) - 0.03d0 * i
+            end do
+            do i = 1, n
+                weights(i) = win%evaluate(i - 1)
+            end do
+            total = sum(weights)
+            nk = compute_overlap_segment_count(nx, n)
+            allocate(expected_p(compute_transform_length(nf)), source = 0.0d0)
+            allocate(expected_c(compute_transform_length(nf)), &
+                source = (0.0d0, 0.0d0))
+            if (nx >= n) actual_stft = stft(win, x)
+            do i = 1, nk
+                call overlap(x, i, n, sx)
+                call overlap(y, i, n, sy)
+                expected_p = expected_p + periodogram(win, sx, fs, nf)
+                expected_c = expected_c + &
+                    cross_periodogram(win, sx, sy, fs, nf)
+                if (nx >= n) then
+                    expected_stft = rfft(weights * sx) * (2.0d0 / total)
+                    expected_stft(1) = expected_stft(1) * 0.5d0
+                    if (mod(n, 2) == 0) expected_stft(size(expected_stft)) = &
+                        expected_stft(size(expected_stft)) * 0.5d0
+                    if (maxval(abs(actual_stft%stft(:,i) - &
+                        expected_stft)) > tol) rst = .false.
+                    j = actual_stft%offsets(i)
+                    if (any(abs(x(j:j+n-1) - sx) > tol)) rst = .false.
+                end if
+            end do
+            expected_p = expected_p / nk
+            expected_c = expected_c / nk
+            actual_p = psd(win, x, fs, nf)
+            actual_c = csd(win, x, y, fs, nf)
+            if (maxval(abs(actual_p - expected_p)) > tol) rst = .false.
+            if (maxval(abs(actual_c - expected_c)) > tol) rst = .false.
+            deallocate(x, y, sx, sy, weights, expected_p, expected_c)
+        end do
+    end do
+    if (.not.rst) print '(A)', "TEST FAILED: test_cached_windows"
+end function
+
+! ------------------------------------------------------------------------------
 function test_psd() result(rst)
     ! Arguments
     logical :: rst

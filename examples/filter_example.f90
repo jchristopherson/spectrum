@@ -1,89 +1,109 @@
-! MIT License
+! Copyright (c) 2023-2027 Jason Christopherson
+! SPDX-License-Identifier: MIT
 !
-! Copyright (c) 2023-2026 Jason Christopherson
+! Two very different low-pass filters.
 !
-! Permission is hereby granted, free of charge, to any person obtaining a copy
-! of this software and associated documentation files (the "Software"), to deal
-! in the Software without restriction, including without limitation the rights
-! to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-! copies of the Software, and to permit persons to whom the Software is
-! furnished to do so, subject to the following conditions:
+! A noisy square wave is cleaned up with
+!   - a moving average, applied with the general filter routine, and
+!   - sinc_filter, which removes every frequency above its cutoff outright.
 !
-! The above copyright notice and this permission notice shall be included in all
-! copies or substantial portions of the Software.
+! The moving average leaves some noise and rounds the corners into ramps.  The
+! sinc filter is perfectly sharp in frequency, but pays for it with ripples
+! next to every jump (the Gibbs effect).
 !
-! THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-! IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-! FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-! AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-! LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-! OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-! SOFTWARE.
-!
-program example
-    use iso_fortran_env
+! Usage: filter_example              (opens an interactive plot)
+!        filter_example plot.png     (writes the plot to a PNG file)
+program filter_example
+    use iso_fortran_env, only : int32, real64
     use spectrum
     use fplot_core
+    use example_support
     implicit none
 
     ! Parameters
-    integer(int32), parameter :: winsize = 10
-    integer(int32), parameter :: npts = 10000
     real(real64), parameter :: pi = 2.0d0 * acos(0.0d0)
-    real(real64), parameter :: f1 = 5.0d0
-    real(real64), parameter :: f2 = 1.5d1
-    real(real64), parameter :: cutoff = 2.0d1
-    real(real64), parameter :: alpha = 3.0d0
-    
+    real(real64), parameter :: fs = 1000.0d0        ! sample rate [Hz]
+    integer(int32), parameter :: npts = 1000        ! 1 s of data
+    integer(int32), parameter :: navg = 25          ! moving average length
+    real(real64), parameter :: cutoff = 25.0d0      ! sinc cutoff [Hz]
+
     ! Local Variables
-    integer(int32) :: i, k
-    real(real64) :: fs, t(npts), x(npts), y(npts), b(winsize), a(1), ys(npts)
+    integer(int32) :: i
+    real(real64) :: a(1), b(navg)
+    real(real64), allocatable :: t(:), clean(:), noisy(:), ma(:), sinc(:), &
+        f(:), gain(:), step(:)
+    type(color) :: gray, black, blue, red
 
     ! Plot Variables
-    type(plot_2d) :: plt
-    type(plot_data_2d) :: d1, d2, d3
-    class(plot_axis), pointer :: xAxis, yAxis
-    class(legend), pointer :: lgnd
+    type(multiplot) :: figure
+    type(plot_2d) :: signal_plot, filtered_plot, response_plot, step_plot
 
-    ! Build the signal
-    t = linspace(0.0d0, 1.0d0, npts)
-    fs = 1.0d0 / (t(2) - t(1))
-    call random_number(x)
-    x = 0.25d0 * (x - 0.5d0) + sin(2.0d0 * pi * f1 * t) + &
-        0.5 * sin(2.0d0 * pi * f2 * t)
+    gray = color(170, 170, 170)
+    black = color(0, 0, 0)
+    blue = color(0, 114, 189)
+    red = color(200, 30, 60)
 
-    ! Define the filter coefficients.  An averaging-type filter of window size 
-    ! winsize is defined.  This is an FIR type filter.
-    b = 1.0d0 / winsize ! all values in the array are the same
+    ! ------------------------------------------------------------------------
+    ! A 3 Hz square wave buried in noise.
+    t = [(i / fs, i = 0, npts - 1)]
+    clean = sign(1.0d0, sin(2.0d0 * pi * 3.0d0 * (t + 0.5d0 / fs)))
+    call seed_generator(17)
+    noisy = clean + 0.6d0 * uniform_noise(npts)
+
+    ! A moving average is an FIR filter with equal weights and a = [1].
+    b = 1.0d0 / navg
     a = 1.0d0
+    ma = filter(b, a, noisy)
 
-    ! Apply the filter
-    y = filter(b, a, x)
+    ! The ideal (brick-wall) low-pass filter.
+    sinc = sinc_filter(cutoff, fs, noisy)
 
-    ! Apply a sinc filter
-    ys = sinc_filter(cutoff, fs, x)
+    ! ------------------------------------------------------------------------
+    ! Gain against frequency.  The sinc filter passes or blocks completely.
+    f = linspace(0.0d0, 1.5d2, 600)
+    gain = abs(filter_frequency_response(b, a, f, fs))
 
-    ! Plot the results
-    call plt%initialize()
-    xAxis => plt%get_x_axis()
-    yAxis => plt%get_y_axis()
-    lgnd => plt%get_legend()
+    ! Response to a single step halfway through the record.
+    step = [(merge(1.0d0, 0.0d0, i >= npts / 2), i = 0, npts - 1)]
 
-    call xAxis%set_title("t")
-    call yAxis%set_title("x(t)")
-    call lgnd%set_is_visible(.true.)
+    ! ------------------------------------------------------------------------
+    ! Plot.
+    call start_figure(figure, 2, 2, 850)
 
-    call d1%define_data(t, x)
-    call d1%set_name("Original")
-    call plt%push(d1)
+    call setup_panel(signal_plot, "Noisy square wave", "Time [s]", "x", &
+        y_limits = [-2.0d0, 2.6d0], show_legend = .true.)
+    call signal_plot%push(t, noisy, name = "Measured", lc = gray, lw = 1.0)
+    call signal_plot%push(t, clean, name = "Clean", lc = black, lw = 2.0)
 
-    call d2%define_data(t, y)
-    call d2%set_name("Smoothed")
-    call plt%push(d2)
+    call setup_panel(filtered_plot, "Filtered", "Time [s]", "x", &
+        y_limits = [-1.6d0, 2.4d0], show_legend = .true.)
+    call filtered_plot%push(t, ma, name = "Moving average", lc = blue, &
+        lw = 2.5)
+    call filtered_plot%push(t, sinc, name = "Sinc", lc = red, lw = 2.0)
+    call push_dashed(filtered_plot, t, clean, "Clean", black)
 
-    call d3%define_data(t, ys)
-    call d3%set_name("Sinc Filtered")
-    call plt%push(d3)
+    call setup_panel(response_plot, "Gain against frequency", &
+        "Frequency [Hz]", "Gain", y_limits = [0.0d0, 1.4d0], &
+        show_legend = .true.)
+    call response_plot%push(f, gain, name = "Moving average", lc = blue, &
+        lw = 2.5)
+    call response_plot%push( &
+        [0.0d0, cutoff, cutoff, 1.5d2], [1.0d0, 1.0d0, 0.0d0, 0.0d0], &
+        name = "Sinc", lc = red, lw = 2.5)
 
-    call plt%draw()
+    call setup_panel(step_plot, "Step response", "Time [s]", "x", &
+        x_limits = [0.4d0, 0.6d0], y_limits = [-0.2d0, 1.5d0], &
+        show_legend = .true.)
+    call step_plot%push(t, filter(b, a, step), name = "Moving average", &
+        lc = blue, lw = 2.5)
+    call step_plot%push(t, sinc_filter(cutoff, fs, step), name = "Sinc", &
+        lc = red, lw = 2.5)
+    call push_dashed(step_plot, t, step, "Input", black)
+
+    ! fplot fills the grid column by column.
+    call figure%set(1, 1, signal_plot)
+    call figure%set(2, 1, filtered_plot)
+    call figure%set(1, 2, response_plot)
+    call figure%set(2, 2, step_plot)
+    call finish_figure(figure)
 end program

@@ -1,337 +1,317 @@
 # spectrum
-Spectrum is a modern Fortran library for signal analysis, with a focus on
-spectral methods.
+Spectrum is a modern Fortran library for analyzing signals and the dynamic
+systems that produce them. It covers the path from measured data to a working
+model:
 
-## Build Status
+- **Condition** signals: filter, resample, differentiate and integrate.
+- **Analyze** their frequency content with spectral densities and time-frequency
+  transforms.
+- **Characterize** systems with transfer function estimates and nonlinear
+  frequency sweeps.
+- **Identify** models by fitting frequency response functions or differential
+  equations to measurements.
+- **Simulate and control** linear systems in continuous or discrete time, and
+  classify the stability of fixed points.
+
 [![CMake](https://github.com/jchristopherson/spectrum/actions/workflows/cmake.yml/badge.svg)](https://github.com/jchristopherson/spectrum/actions/workflows/cmake.yml)
 [![Actions Status](https://github.com/jchristopherson/spectrum/workflows/fpm/badge.svg)](https://github.com/jchristopherson/spectrum/actions)
 
+| | |
+| --- | --- |
+| [![Spectrogram of a time-varying signal](images/spectrogram_example_1.png)](src/spectral/README.md) | [![Modal model fitted to a frequency response](images/frf_fit_example.png)](src/modeling/README.md) |
+| [![Forward and reverse Duffing frequency sweeps](images/duffing_sweep_example.png)](src/frf/README.md#nonlinear-duffing-oscillator-example) | [![Stability of fixed points](images/stability_example.png)](src/controls/README.md) |
+
 ## Documentation
-The [Fortran API documentation](https://jchristopherson.github.io/spectrum/)
-contains detailed descriptions of the public routines and types.
+- [Fortran API documentation](https://jchristopherson.github.io/spectrum/):
+  detailed descriptions of the public routines and types.
+- [Source guide](src/README.md): how the code is organized, with explanations
+  and worked examples for each part of the library.
+- [Benchmark results](benchmarks/README.md): measured performance, profiling
+  observations and optimizations.
 
 ## Capabilities
 | Capability | Summary |
 | --- | --- |
-| Spectral estimation | Estimate power and cross-power spectral densities, periodograms, and cross-periodograms. |
-| Fourier transforms | Compute real and complex FFTs, inverse transforms, and short-time Fourier transforms (STFTs). |
-| Windowing | Apply rectangular, Hann, Hamming, Welch, Blackman-Harris, and flat-top windows. |
-| Filtering | Apply low-, high-, band-pass, and band-stop filters, as well as Gaussian, total-variation, and moving-average filters. |
-| Filter design | Design FIR and Butterworth IIR filters and evaluate their frequency response. |
-| System analysis | Estimate SISO and MIMO transfer functions using H1 or H2 estimators. |
-| Signal operations | Convolve or deconvolve signals, remove the mean, differentiate, integrate, and upsample or downsample data. |
+| [Windowing](src/core/README.md#windows) | Rectangular, Hann, Hamming, Welch, Blackman-Harris and flat-top windows, plus user-defined windows. |
+| [Spectral estimation](src/spectral/README.md#spectral-estimators) | Power and cross-spectral densities, periodograms and cross-periodograms. |
+| [Fourier transforms](src/spectral/README.md#fourier-transforms) | Real and complex FFTs, inverse transforms and the short-time Fourier transform. |
+| [Filtering](src/filtering/README.md#filters) | Sinc (low-, high-, band-pass and band-stop), Gaussian, total-variation, moving-average and general FIR/IIR filtering. |
+| [Filter design](src/filtering/README.md#filter-design) | FIR and Butterworth IIR design, order estimation and frequency response. |
+| [System analysis](src/frf/README.md) | SISO and MIMO transfer function estimates using H1 or H2 estimators, and frequency sweeps of nonlinear systems. |
+| [Signal operations](src/core/README.md) | Convolution, deconvolution, mean removal, differentiation (including total-variation regularization), integration and resampling. |
+| [Controls](src/controls/README.md) | Continuous and discrete state-space and transfer function models, discretization, simulation, integral state feedback and controller tuning. |
+| [Stability](src/controls/README.md) | Classification of the local stability of fixed points. |
+| [Modeling](src/modeling/README.md) | Modal curve fitting of frequency response functions and identification of differential equation models from measured data, with fit statistics. |
+
+## Getting Started
+A common first task is finding the frequencies present in a sampled signal.
+Welch's method splits the signal into overlapping segments, applies a window to
+each, and averages their spectra. The segment length $N$ and sample rate $f_s$
+set the frequency resolution:
+
+$$
+\Delta f = \frac{f_s}{N}.
+$$
+
+This program analyzes a signal made of a 50 Hz and a 250 Hz sine wave:
+
+```fortran
+program getting_started
+    use iso_fortran_env, only : real64, int32
+    use spectrum
+    implicit none
+
+    integer(int32), parameter :: npts = 4096
+    integer(int32), parameter :: winsize = 512
+    real(real64), parameter :: fs = 1024.0d0
+    real(real64), parameter :: pi = 2.0d0 * acos(0.0d0)
+
+    integer(int32) :: i
+    real(real64) :: t, x(npts), df
+    real(real64), allocatable :: pwr(:)
+    type(hann_window) :: win
+
+    ! Sample the signal
+    do i = 1, npts
+        t = (i - 1) / fs
+        x(i) = 1.5d0 * sin(2.0d0 * pi * 50.0d0 * t) + &
+            0.75d0 * sin(2.0d0 * pi * 250.0d0 * t)
+    end do
+
+    ! Estimate the power spectrum
+    win%size = winsize
+    pwr = psd(win, x)
+    df = frequency_bin_width(fs, winsize)
+
+    ! Report the significant peaks
+    do i = 2, size(pwr) - 1
+        if (pwr(i) > 0.1d0 .and. pwr(i) > pwr(i-1) .and. &
+            pwr(i) > pwr(i+1)) &
+        then
+            print "(A, F6.1, A, F6.4)", "f = ", (i - 1) * df, &
+                " Hz, power = ", pwr(i)
+        end if
+    end do
+end program
+```
+
+The output is:
+
+```txt
+f =   50.0 Hz, power = 2.2500
+f =  250.0 Hz, power = 0.5625
+```
+
+The window object selects the taper and, through its `size`, the segment length.
+`psd` returns the one-sided spectrum, so element `i` corresponds to the
+frequency `(i - 1) * df`. Without a sample rate argument the peaks are the
+squared amplitudes; call `psd(win, x, fs)` to obtain a spectral density.
+
+## From Signal to Controller
+The library covers a whole engineering task, from raw measurements to a working
+controller. [workflow_example.f90](examples/workflow_example.f90) walks through
+one: a positioning stage rings badly when commanded to move, and its dynamics
+are unknown. All we can do is send it a command and read a noisy position sensor
+with an offset.
+
+The stage is simulated, so the example runs anywhere. To keep the problem
+realistic it has a second, weak resonance that the model ignores, and its
+velocity is not measured. The snippets below are abridged from the program,
+which explains each step in its comments.
+
+**1. Measure and condition.** Sweep a sine wave from 0.5 to 150 Hz, remove the
+sensor offset, and compare the response with the sensor noise:
+
+```fortran
+y_sweep = remove_mean(y_sweep)
+output_psd = psd(window, y_sweep, 1.0d0 / dt)
+```
+
+**2. Estimate the frequency response and fit a model.** Fit one resonance over
+the 2 to 60 Hz band of interest (`omega` is in rad/s):
+
+```fortran
+frf = siso_transfer_function(window, u_sweep, y_sweep)
+frf_model = fit_frf(SPCTRM_RECEPTANCE_MODEL, 1, omega, pack(frf, band))
+```
+
+**3. Refine and validate.** Fit the differential equation to a second test in
+the time domain, then predict a command that neither fit has seen:
+
+```fortran
+call siso_model_fit_least_squares(one_mode, step_test, [0.0d0, 0.0d0], &
+    p, minp = 0.5d0 * p_frf, maxp = 2.0d0 * p_frf, stats = stats)
+```
+
+**4. Build a state-space model** and check that it is stable:
+
+```fortran
+model = state_space(a, b, c, d)
+flag = determine_local_stability(a, poles)
+```
+
+**5. Design on the model, run on the hardware.** Optimize a state feedback
+controller with integral action:
+
+```fortran
+controller = integral_state_feedback_controller( &
+    reshape([0.0d0, 1.0d-2], [1, 2]), reshape([5.0d0], [1, 1]))
+optimizer%control_weight = 3.0d-5
+call optimizer%optimize(model, controller, cost, converged)
+```
+
+In the sampled control loop, `filter_diff` estimates position and velocity from
+the noisy sensor:
+
+```fortran
+estimate = filter_diff(dt, history(:k) - zero, filter_cutoff)
+```
+
+![Measurement, frequency response, validation, poles and closed-loop response](images/workflow_example.png)
+
+| Result | Value |
+| --- | --- |
+| Identified resonance (true: 20 Hz, damping ratio 0.030) | 20.00 Hz, 0.031 |
+| Model prediction of the unseen command | 97% fit |
+| Peak of a 1 mm move, without and with control | 1.94 mm, 1.22 mm |
+| Integral squared error, without and with control | 0.062, 0.011 |
+
+The real stage overshoots more than the model predicts, because the design
+assumed instantaneous, noise-free measurements and no second resonance, while
+filtering and sampling delay the feedback. The loop nevertheless remains stable
+and settles within about 0.1 s.
 
 ## API Overview
-Import the library's public API with `use spectrum`. Most routines operate on
-one-dimensional `real(real64)` arrays; transform routines also accept and return
-complex arrays. The central entry points are:
+Import the public API with `use spectrum`. Signals are `real(real64)` arrays,
+transforms also use `complex(real64)` arrays, and results are returned as
+allocatable arrays or derived types such as `stft_result` and `state_space`.
+Error handling differs between areas: some routines return an unallocated
+result for invalid input, while others, including the transfer function,
+controls and model fitting routines, stop with `error stop`. The API
+documentation describes each routine.
 
 | API | Purpose |
 | --- | --- |
-| `psd`, `csd`, `periodogram`, `cross_periodogram` | Estimate auto- and cross-spectral density using a supplied window. |
-| `rfft`, `irfft`, `fft`, `ifft`, `stft` | Compute real, complex, and short-time Fourier transforms. |
-| `window`, `hann_window`, `hamming_window`, etc. | Configure and apply a window to signal segments. |
-| `filter`, `sinc_filter`, `gaussian_filter`, `tv_filter`, `moving_average_filter` | Filter signal data using selectable filter families. |
-| `design_fir_filter`, `design_iir_filter`, `filter_frequency_response` | Design filters and inspect their frequency response. |
-| `siso_transfer_function`, `mimo_transfer_function` | Estimate transfer functions from measured input and output signals. |
-| `convolve`, `deconvolve`, `finite_difference`, `integrate`, `upsample`, `downsample` | Perform common signal-processing and numerical operations. |
+| `hann_window`, `hamming_window`, `welch_window`, etc. | Define the taper and segment length. |
+| `psd`, `csd`, `periodogram`, `cross_periodogram` | Estimate auto- and cross-spectra. |
+| `fft`, `ifft`, `rfft`, `irfft`, `stft` | Compute Fourier transforms. |
+| `filter`, `sinc_filter`, `gaussian_filter`, `tv_filter`, `moving_average_filter` | Filter signals. |
+| `design_fir_filter`, `design_iir_filter`, `butterworth_filter_order`, `filter_frequency_response` | Design and inspect filters. |
+| `siso_transfer_function`, `mimo_transfer_function` | Estimate transfer functions. |
+| `frf_sweep` | Compute the frequency response of a nonlinear system. |
+| `state_space`, `transfer_function`, `discrete_state_space`, `discrete_transfer_function` | Model linear systems. |
+| `lti_solve`, `c2d`, `d2c`, `try_d2c` | Simulate models and convert between continuous and discrete time. |
+| `integral_state_feedback_controller`, `controller_optimizer` | Design and tune controllers. |
+| `determine_local_stability` | Classify the local stability of a fixed point. |
+| `fit_frf`, `evaluate_receptance_frf_model`, `evaluate_accelerance_frf_model` | Fit and evaluate modal frequency response models. |
+| `siso_model_fit_least_squares` | Identify differential equation models from time histories. |
+| `calculate_regression_statistics` | Assess the quality of a fit. |
+| `convolve`, `deconvolve`, `remove_mean`, `unwrap` | Condition and combine signals. |
+| `finite_difference`, `stencil_diff_5`, `tvr_derivative`, `filter_diff`, `integrate` | Differentiate and integrate. |
+| `upsample`, `downsample` | Change the sample rate. |
 
-Window-based spectral and transfer-function routines take a window object,
-whose `size` is set before use. Results are returned as allocatable arrays or,
-for the STFT, an `stft_result` containing the transform and segment offsets.
-See the [API documentation](https://jchristopherson.github.io/spectrum/) for
-argument details and additional routines.
+## Building
+Spectrum requires a Fortran 2018 compiler and can be built with
+[CMake](https://cmake.org/) (3.24 or newer) or
+[fpm](https://github.com/fortran-lang/fpm).
 
-## Building Spectrum
-This library can be built using [CMake](https://cmake.org/); see
-[Running CMake](https://cmake.org/runningcmake/) for instructions.
-
-[FPM](https://github.com/fortran-lang/fpm) can also be used to build this library using the provided fpm.toml.
-```txt
-fpm build
+### CMake
+```sh
+cmake -S . -B build
+cmake --build build
 ```
-The SPECTRUM library can be used within your FPM project by adding the following to your fpm.toml file.
+
+| Option | Purpose |
+| --- | --- |
+| `BUILD_SHARED_LIBS` | Build a shared instead of a static library. |
+| `BUILD_TESTING` | Build the tests; run them with `ctest --test-dir build`. |
+| `BUILD_SPECTRUM_EXAMPLES` | Build the example programs. |
+| `BUILD_SPECTRUM_BENCHMARKS` | Build the [benchmark programs](benchmarks/README.md). |
+
+All are off by default. Dependencies that CMake cannot find installed are
+downloaded and built automatically.
+
+To use Spectrum from another CMake project:
+
+```cmake
+include(FetchContent)
+FetchContent_Declare(
+    spectrum
+    GIT_REPOSITORY "https://github.com/jchristopherson/spectrum"
+)
+FetchContent_MakeAvailable(spectrum)
+
+target_link_libraries(my_program spectrum)
+```
+
+### fpm
+```sh
+fpm build
+fpm test
+```
+
+To use Spectrum from another fpm project, add the following to its `fpm.toml`:
+
 ```toml
 [dependencies]
 spectrum = { git = "https://github.com/jchristopherson/spectrum" }
 openmp = "*"
 ```
-OpenMP is required by LINALG. Declare it in the top-level fpm project so
-fpm enables the compiler and linker flags needed by the dependency.
 
-### External Libraries
+OpenMP is required by LINALG. Declare it in the top-level project so fpm enables
+the compiler and linker flags that the dependency needs.
+
+## Examples
+The example programs are in [examples](examples/). Each guide below explains the
+relevant code and walks through the examples with code excerpts and plots.
+
+Building the examples requires `BUILD_SPECTRUM_EXAMPLES=ON`. The plots use
+[fplot](https://github.com/jchristopherson/fplot), which needs
+[gnuplot](http://www.gnuplot.info/) at run time. The examples open an
+interactive plot, or write a PNG when given a file name:
+
+```sh
+psd_example               # interactive plot
+psd_example psd.png       # PNG file
+```
+
+| Topic | Examples |
+| --- | --- |
+| [End-to-end workflow](#from-signal-to-controller) | [From measured signal to controller](examples/workflow_example.f90) |
+| [Windows and signal operations](src/core/README.md) | [Window comparison](examples/window_example.f90), [segmented spectra](examples/overlap_example.f90), [mean removal](examples/remove_mean_example.f90), [convolution](examples/gaussian_filter_example.f90), [TVR differentiation](examples/tvr_diff_example.f90), [filtered derivative](examples/filtered_derivative_example.f90), [integration](examples/integrate_example.f90), [resampling](examples/resample_example.f90) |
+| [Spectral analysis](src/spectral/README.md) | [PSD](examples/psd_example.f90), [cross-spectrum](examples/csd_example.f90), [spectrogram](examples/spectrogram_example.f90) |
+| [Filtering and design](src/filtering/README.md) | [Filtering](examples/filter_example.f90), [filter types](examples/filter_comparison_example.f90), [Gaussian](examples/gaussian_filter_example_2.f90), [total variation](examples/tv_filter_example.f90), [FIR design](examples/filter_design_example.f90), [IIR design](examples/iir_filter_design_example.f90) |
+| [Transfer functions and frequency sweeps](src/frf/README.md) | [SISO](examples/siso_tf_example.f90), [MIMO](examples/mimo_tf_example.f90), [nonlinear Duffing sweep](examples/duffing_sweep_example.f90) |
+| [Controls](src/controls/README.md) | [PID control](examples/pid_control_example.f90), [discrete models](examples/discrete_controls_example.f90), [integral state feedback](examples/integral_state_feedback_example.f90), [fixed-point stability](examples/stability_example.f90) |
+| [Model fitting](src/modeling/README.md) | [FRF curve fit](examples/frf_fit_example.f90), [system identification](examples/system_id_example.f90) |
+
+## Performance
+The [benchmark guide](benchmarks/README.md) records the method, baseline
+timings, profiling observations and resulting optimizations for:
+
+- [Spectral estimation and transforms](benchmarks/README.md#spectral-benchmarks)
+- [Filtering](benchmarks/README.md#filtering-benchmarks)
+- [Convolution, differentiation and integration](benchmarks/README.md#convolution-differentiation-and-integration-benchmarks)
+- [Frequency response](benchmarks/README.md#frequency-response-benchmarks)
+- [Controls](benchmarks/README.md#controls-benchmarks)
+- [Model fitting](benchmarks/README.md#model-fitting-benchmarks)
+
+Timings depend on the hardware, compiler and BLAS/LAPACK implementation, so
+compare results only between runs made under the same conditions.
+
+## Contributing
+Code follows the [style guide](STYLE_GUIDE.md).
+
+## License
+Spectrum is released under the [MIT License](LICENSE).
+
+## External Libraries
 Spectrum depends on the following libraries:
 - [BLAS](http://www.netlib.org/blas/)
 - [LAPACK](http://www.netlib.org/lapack/)
-- [LINALG](https://github.com/jchristopherson/linalg)
-
-## Examples
-
-These excerpts focus on the signal-processing operations; the linked programs
-include signal generation, declarations, and plotting. They use
-`use iso_fortran_env` and `use spectrum`. The plots use
-[fplot](https://github.com/jchristopherson/fplot); building the examples with
-CMake requires `BUILD_SPECTRUM_EXAMPLES=ON`. See the
-[examples directory](examples/) for additional programs.
-
-### Comparing windows
-
-Windows taper a signal segment before a transform, trading frequency resolution
-against spectral leakage. This example compares Hann, Hamming, Blackman-Harris,
-and Welch windows in both the sample and frequency domains. Window sample
-indices passed to `evaluate` start at zero.
-
-```fortran
-type(hann_window) :: hannwin
-real(real64) :: hw(64)
-integer :: i
-
-hannwin%size = 64
-do i = 1, 64
-    hw(i) = hannwin%evaluate(i - 1)
-end do
-```
-
-[Complete window comparison](examples/window_example.f90)
-
-![Window shapes](images/window_example_1a.png)
-![Window frequency responses](images/window_example_1b.png)
-
-### Power and cross-spectral density
-
-Welch PSD estimation averages windowed segments to reveal the frequencies
-carrying signal power. The example uses a Hann window on a signal with 50 Hz
-and 250 Hz components. Its `psd` call omits `fs`, producing the power spectrum
-shown below; pass `fs=sample_rate` to normalize by frequency resolution.
-
-```fortran
-win%size = winsize
-pwr = psd(win, x)
-df = frequency_bin_width(sample_rate, winsize)
-freq = [(df * i, i = 0, size(pwr) - 1)]
-```
-
-[Complete PSD example](examples/psd_example.f90)
-
-![Power spectrum with two frequency components](images/psd_example_1.png)
-
-For two measured signals, `csd` estimates their complex cross spectrum; its
-magnitude highlights shared frequency components, while the complex result
-also retains phase information.
-
-```fortran
-win%size = winsize
-cross_magnitude = abs(csd(win, x, y))
-```
-
-[Complete cross-spectrum example](examples/csd_example.f90)
-
-![Cross-spectrum magnitude](images/csd_example_1.png)
-
-### Filtering and comparing spectra
-
-`sinc_filter` provides low-pass, high-pass, band-pass, and band-stop filters.
-Here a mean-removed random signal is filtered at cutoffs of 100 Hz and
-300 Hz, with a sample rate of 1000 Hz. Comparing PSDs shows which frequencies
-each filter retains or suppresses.
-
-```fortran
-x = remove_mean(x)
-xlp = sinc_filter(fc1, fs, x, ftype = LOW_PASS_FILTER)
-xhp = sinc_filter(fc1, fs, x, ftype = HIGH_PASS_FILTER)
-xbp = sinc_filter(fc1, fs, x, ftype = BAND_PASS_FILTER, fc2 = fc2)
-xbs = sinc_filter(fc1, fs, x, ftype = BAND_STOP_FILTER, fc2 = fc2)
-
-win%size = winsize
-p = psd(win, x, fs = fs)
-plp = psd(win, xlp, fs = fs)
-```
-
-[Complete filtering comparison](examples/filter_comparison_example.f90)
-
-![Original and filtered power spectral densities](images/filter_comparison.png)
-
-### Smoothing noisy signals
-
-A Gaussian filter is useful for smoothing a noisy signal without explicitly
-designing filter coefficients. The example uses `alpha=3` and a 21-sample
-kernel; the plot compares the smoothed and original signals.
-
-```fortran
-y = gaussian_filter(x, 3.0d0, 21)
-```
-
-[Complete Gaussian filter example](examples/gaussian_filter_example_2.f90)
-
-![Gaussian smoothing](images/gaussian_filter_example_2.png)
-
-For a different smoothing approach, total-variation filtering can favor
-piecewise-constant structure; the second argument controls regularization.
-
-```fortran
-y = tv_filter(x, 0.5d0)
-```
-
-[Complete total-variation filter example](examples/tv_filter_example.f90)
-
-![Total-variation smoothing](images/tv_filter_example_1.png)
-
-### Designing and applying filters
-
-When coefficients are needed for repeated filtering or response inspection,
-design a windowed FIR or Butterworth IIR filter. Both examples use a 50 Hz
-low-pass cutoff with a 1024 Hz sample rate, then compare the original and
-filtered signals and their spectra. `b` and `a` are the numerator and
-denominator coefficients; `filter_frequency_response` evaluates the complex
-response at the frequencies in `f`.
-
-```fortran
-call design_fir_filter(ntaps, cutoff_hz, sample_hz, b, a, ftype = LOW_PASS_FILTER)
-xf = filter(b, a, x)
-rsp = filter_frequency_response(b, a, f, sample_hz)
-```
-
-The FIR example requests 30 taps; the designer increases an even request to
-31 taps.
-
-[Complete FIR design example](examples/filter_design_example.f90)
-
-![FIR filtering in the time domain](images/filter_design_example_1.png)
-![Original and filtered FIR spectra](images/filter_design_example_2.png)
-![FIR filter frequency response](images/filter_design_example_3.png)
-
-For an IIR design, replace the design call with the filter order:
-
-```fortran
-call design_iir_filter(order, cutoff_hz, sample_hz, b, a, ftype = LOW_PASS_FILTER)
-xf = filter(b, a, x)
-rsp = filter_frequency_response(b, a, f, sample_hz)
-```
-
-[Complete IIR design example](examples/iir_filter_design_example.f90)
-
-![IIR filtering in the time domain](images/iir_filter_example_1.png)
-![Original and filtered IIR spectra](images/iir_filter_example_2.png)
-![IIR filter frequency response](images/iir_filter_example_3.png)
-
-### Single-input/single-output transfer function
-
-Estimate a frequency response from an input and output measurement. The
-example reads a chirp from a CSV file and compares the estimated magnitude
-and phase with an analytical model. The first signal argument is the input;
-the second is the output. The default estimator is H1.
-
-```fortran
-win%size = winsize
-tf = siso_transfer_function(win, y, x)
-mag = 20.0d0 * log10(abs(tf))
-phase = atan2(aimag(tf), real(tf))
-call unwrap(phase, pi / 2.0d0)
-```
-
-[Complete SISO example](examples/siso_tf_example.f90) (also requires
-[fortran-csv-module](https://github.com/jacobwilliams/fortran-csv-module)).
-Run it from the repository root so its relative `files/chirp.csv` path
-resolves. The program does not check for a failed CSV read and unwraps the
-computed phase twice instead of unwrapping the analytical phase.
-
-![SISO time history](images/siso_tf_example_time_history.png)
-![SISO magnitude and phase](images/siso_tf_example_bode.png)
-
-### Multi-input/multi-output transfer estimates
-
-For multiple channels, pass input and output arrays whose columns are
-channels. The returned array is indexed by output, input, and frequency.
-This example drives a coupled two-input, two-output system with independent
-broadband signals. Each path is a different low-pass or high-pass filter.
-The estimated magnitudes are plotted against the known filter responses, and
-the program prints the relative RMS error of each complex response.
-
-```fortran
-win%size = winsize
-tf = mimo_transfer_function(win, x, y)
-df = frequency_bin_width(fs, winsize)
-response_11 = abs(tf(1, 1, :))
-```
-
-[Complete MIMO example](examples/mimo_tf_example.f90)
-
-The implementation estimates each input-output pair independently; it does not
-invert a full input cross-spectral matrix. The independent inputs and multiple
-averaged segments reduce cross-channel interference; correlated inputs can
-bias these estimates. Run the program without arguments for an interactive
-plot, or pass an output PNG filename to save the figure.
-
-![Estimated and known responses for four coupled paths](images/mimo_coupled_response.png)
-
-### Time-frequency analysis
-
-The STFT computes a spectrum for each windowed segment, making it useful for
-signals whose frequency content changes over time. In this example an
-exponential chirp rises from 100 Hz to 1000 Hz. The result contains a
-complex frequency-by-segment matrix and the one-based starting sample indices
-of the segments.
-
-```fortran
-win%size = window_size
-z = stft(win, x)
-mag = abs(z%stft)
-df = frequency_bin_width(fs, window_size)
-segment_time = real(z%offsets - 1, real64) / fs
-```
-
-[Complete spectrogram example](examples/spectrogram_example.f90)
-
-The excerpt converts the returned indices directly to segment start times;
-the example's plotting code instead derives times from differences between
-offsets.
-
-![Spectrogram of an exponential chirp](images/spectrogram_example_1.png)
-
-### Resampling
-
-Upsample or downsample uniformly sampled data by an integer factor. Supply
-the sample rate of the input to each operation: after upsampling by four, the
-input to the downsampler has a sample rate of `4 * fs1`. The downsampler
-filters before decimation to reduce aliasing.
-
-```fortran
-xu = upsample(4, fs1, x)
-xd = downsample(2, 4.0d0 * fs1, xu)
-```
-
-[Complete resampling example](examples/resample_example.f90). Its
-downsampling call passes the original rate rather than the upsampled rate;
-the excerpt above uses the rate of `xu`.
-
-![Original and resampled signals](images/resample_example.png)
-
-### Differentiation and integration
-
-Differentiation can amplify measurement noise. `filter_diff` returns the
-filtered signal in its first column and its derivative in the second, using
-the supplied cutoff frequency in Hz.
-
-```fortran
-xf = filter_diff(dt, x, 0.025d0 / dt)
-filtered_signal = xf(:, 1)
-derivative = xf(:, 2)
-```
-
-[Complete filtered derivative example](examples/filtered_derivative_example.f90)
-
-![Filtered signal and derivative](images/filtered_derivative_example.png)
-
-For integration, provide the sample interval and the signal. The initial
-integral value defaults to zero and can be supplied with `iv`.
-
-```fortran
-x = integrate(dt, v)
-```
-
-[Complete integration example](examples/integrate_example.f90)
-
-![Numerical integration](images/integrate_example.png)
+- [LINALG v4.2.1](https://github.com/jchristopherson/linalg/tree/v4.2.1) (pinned by CMake and fpm)
+- [DIFFEQ v3.7.0](https://github.com/jchristopherson/diffeq/tree/v3.7.0) (pinned by CMake and fpm)
+- [NONLIN v3.3.2](https://github.com/jchristopherson/nonlin/tree/v3.3.2) (pinned by CMake and fpm)
 
 ## References
 1. Welch, P.D. (1967). The Use of Fast Fourier Transform for the Estimation of Power Spectra: A Method Based on Time Averaging Over Short, Modified Periodograms. IEEE Transactions on Audio and Electroacoustics, AU-15 (2): 70-73.
@@ -345,5 +325,6 @@ x = integrate(dt, v)
 9. Wikipedia Contributors. (2019, March 22). Gaussian filter. Wikipedia; Wikimedia Foundation. https://en.wikipedia.org/wiki/Gaussian_filter
 10. Selesnick Andilker Bayram, I. (2010). Total Variation Filtering. https://eeweb.engineering.nyu.edu/iselesni/lecture_notes/TV_filtering.pdf
 11. Unavane, T., & Panse. (2015). New Method for Online Frequency Response Function Estimation Using Circular Queue. INTERNATIONAL JOURNAL for RESEARCH in EMERGING SCIENCE and TECHNOLOGY, 2. https://ijrest.net/downloads/volume-2/issue-6/pid-ijrest-26201530.pdf
-
-‌
+12. A. H. Nayfeh and B. Balachandran, "Applied Nonlinear Dynamics. Analytical, Computational, and Experimental Methods," New York: John WIley & Sons, Inc., 1995.
+13. Jolicoeur, M.P., Roumy, J.G., Vanreusel, S., Dionne, D., Douville, H., Boulet, B., Michalska, H., Masson, P., & Berry, A. (2005). "Reduction of structure-borne noise in automobiles by multivariable feedback." 1397 - 1402. 10.1109/CCA.2005.1507327. 
+14. Brunton, Steven & Proctor, Joshua & Kutz, J.. (2015). "Discovering governing equations from data: Sparse identification of nonlinear dynamical systems." Proceedings of the National Academy of Sciences. 113. 3932–3937. 10.1073/pnas.1517384113. 

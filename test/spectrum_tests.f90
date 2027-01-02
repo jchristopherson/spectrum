@@ -1,6 +1,6 @@
 ! MIT License
 !
-! Copyright (c) 2023-2026 Jason Christopherson
+! Copyright (c) 2023-2027 Jason Christopherson
 !
 ! Permission is hereby granted, free of charge, to any person obtaining a copy
 ! of this software and associated documentation files (the "Software"), to deal
@@ -28,7 +28,11 @@ program test
     use spectrum_filter_tests
     use spectrum_resample_tests
     use spectrum_tf_tests
+    use spectrum_frequency_sweep_tests
+    use spectrum_frequency_response_tests
     use spectrum_fft_tests
+    use spectrum_controls_tests
+    use spectrum_modeling_tests
     implicit none
 
     ! Local Variables
@@ -42,6 +46,12 @@ program test
     local = test_psd()
     if (.not.local) flag = 1
 
+    local = test_cached_windows()
+    if (.not.local) flag = 34
+
+    local = test_shared_spectral_transform()
+    if (.not.local) flag = 37
+
     local = test_periodogram()
     if (.not.local) flag = 2
 
@@ -53,6 +63,9 @@ program test
 
     local = test_convolution()
     if (.not.local) flag = 5
+
+    local = test_convolution_lengths()
+    if (.not.local) flag = 45
 
     local = test_spectrogram()
     if (.not.local) flag = 6
@@ -71,6 +84,9 @@ program test
 
     local = test_tvr_derivative_sparse()
     if (.not.local) flag = 11
+
+    local = test_tvr_derivative_dense()
+    if (.not.local) flag = 35
 
     local = test_integrate()
     if (.not.local) flag = 12
@@ -105,11 +121,29 @@ program test
     local = test_mimo_transfer_function()
     if (.not.local) flag = 21
 
+    local = test_shared_transfer()
+    if (.not.local) flag = 36
+
+    local = test_frf_sweep()
+    if (.not.local) flag = 31
+
+    local = test_frf_sweep_errors()
+    if (.not.local) flag = 32
+
+    local = test_frf_sweep_ggl()
+    if (.not.local) flag = 33
+
+    local = test_linear_frf()
+    if (.not.local) flag = 51
+
     local = test_irfft_odd_input_size()
     if (.not.local) flag = 22
 
     local = test_irfft_even_input_size()
     if (.not.local) flag = 23
+
+    local = test_irfft_output_length()
+    if (.not.local) flag = 30
 
     local = test_rfft_even_length()
     if (.not.local) flag = 24
@@ -128,6 +162,45 @@ program test
 
     local = test_stft_odd_input_size_guard()
     if (.not.local) flag = 29
+
+    local = test_transfer_function()
+    if (.not.local) flag = 38
+
+    local = test_state_space_models()
+    if (.not.local) flag = 39
+
+    local = test_pid_model()
+    if (.not.local) flag = 40
+
+    local = test_lti_solve()
+    if (.not.local) flag = 41
+
+    local = test_discrete_models()
+    if (.not.local) flag = 42
+
+    local = test_controller_tuning()
+    if (.not.local) flag = 43
+
+    local = test_controls_numerics()
+    if (.not.local) flag = 44
+
+    local = test_local_stability()
+    if (.not.local) flag = 45
+
+    local = test_regression_statistics()
+    if (.not.local) flag = 46
+
+    local = test_frf_models()
+    if (.not.local) flag = 47
+
+    local = test_fit_frf()
+    if (.not.local) flag = 48
+
+    local = test_linear_interpolator()
+    if (.not.local) flag = 49
+
+    local = test_siso_model_fit()
+    if (.not.local) flag = 50
 
     ! Output
     stop flag

@@ -1,50 +1,79 @@
-# Locate the source directory
-set(dir ${CMAKE_CURRENT_SOURCE_DIR})
-
 # Define the source files
 add_subdirectory(fftpack)
+add_subdirectory(filtering)
+add_subdirectory(core)
+add_subdirectory(spectral)
+add_subdirectory(frf)
+add_subdirectory(controls)
+add_subdirectory(modeling)
 set(SPECTRUM_SOURCES
-    ${dir}/spectrum.f90
-    ${dir}/spectrum_windows.f90
-    ${dir}/spectrum_routines.f90
-    ${dir}/spectrum_fft.f90
-    ${dir}/spectrum_convolve.f90
-    ${dir}/spectrum_filter.f90
-    ${dir}/spectrum_filter_design.f90
-    ${dir}/spectrum_tf.f90
-    ${dir}/spectrum_periodogram.f90
-    ${dir}/spectrum_diff.f90
-    ${dir}/spectrum_integrate.f90
-    ${dir}/spectrum_resample.f90
-    ${dir}/fftpack/fftpack.f90
-    ${dir}/fftpack/dfftb.f90
-    ${dir}/fftpack/dfftf.f90
-    ${dir}/fftpack/dffti.f90
-    ${dir}/fftpack/rfftb1.f90
-    ${dir}/fftpack/rfftf1.f90
-    ${dir}/fftpack/rffti1.f90
-    ${dir}/fftpack/zfftb.f90
-    ${dir}/fftpack/zffti.f90
-    ${dir}/fftpack/zfftf.f90
     ${FFTPACK_SOURCES}
+    ${SPECTRUM_CORE_SOURCES}
+    ${SPECTRUM_FILTER_SOURCES}
+    ${SPECTRUM_SPECTRAL_SOURCES}
+    ${SPECTRUM_FRF_SOURCES}
+    ${SPECTRUM_CONTROLS_SOURCES}
+    ${SPECTRUM_MODELING_SOURCES}
+    spectrum.f90
 )
 
 # Dependencies
 include(FetchContent)
-find_package(linalg 4.1 QUIET)
+find_package(linalg 4.2.1 QUIET)
+find_package(diffeq 3.7.0 QUIET)
 
 if (NOT linalg_FOUND)
     message(STATUS "LINALG could not be found.  A reference version will be employed.")
     FetchContent_Declare(
         linalg
         GIT_REPOSITORY "https://github.com/jchristopherson/linalg"
+        GIT_TAG v4.2.1
     )
-    FetchContent_MakeAvailable(linalg)
+    function(spectrum_fetch_linalg)
+        set(BUILD_TESTING OFF)
+        FetchContent_MakeAvailable(linalg)
+    endfunction()
+    spectrum_fetch_linalg()
     set(LINALG_LIBRARIES linalg)
-    set(BUILD_LINALG TRUE)
 else()
     set(LINALG_LIBRARIES linalg::linalg)
-    set(BUILD_LINALG FALSE)
+endif()
+
+if (NOT diffeq_FOUND)
+    message(STATUS "DIFFEQ could not be found.  A reference version will be employed.")
+    FetchContent_Declare(
+        diffeq
+        GIT_REPOSITORY "https://github.com/jchristopherson/diffeq"
+        GIT_TAG v3.7.0
+    )
+    function(spectrum_fetch_diffeq)
+        set(BUILD_TESTING OFF)
+        FetchContent_MakeAvailable(diffeq)
+    endfunction()
+    spectrum_fetch_diffeq()
+    set(DIFFEQ_LIBRARIES diffeq)
+else()
+    set(DIFFEQ_LIBRARIES diffeq::diffeq)
+endif()
+
+# NONLIN must follow DIFFEQ so that a shared AUTODIFF dependency is configured
+# as DIFFEQ requires.
+find_package(nonlin 3.3.2 QUIET)
+if (NOT nonlin_FOUND)
+    message(STATUS "NONLIN could not be found.  A reference version will be employed.")
+    FetchContent_Declare(
+        nonlin
+        GIT_REPOSITORY "https://github.com/jchristopherson/nonlin"
+        GIT_TAG v3.3.2
+    )
+    function(spectrum_fetch_nonlin)
+        set(BUILD_TESTING OFF)
+        FetchContent_MakeAvailable(nonlin)
+    endfunction()
+    spectrum_fetch_nonlin()
+    set(NONLIN_LIBRARIES nonlin)
+else()
+    set(NONLIN_LIBRARIES nonlin::nonlin)
 endif()
 
 # Build
@@ -53,6 +82,9 @@ target_link_libraries(
     ${PROJECT_NAME}
     PRIVATE
     ${LINALG_LIBRARIES}
+    PUBLIC
+    ${NONLIN_LIBRARIES}
+    ${DIFFEQ_LIBRARIES}
 )
 
 set_target_properties(
@@ -63,9 +95,7 @@ set_target_properties(
 )
 
 set(SPECTRUM_MOD_DIR ${CMAKE_CURRENT_BINARY_DIR}/mod_files/)
-if (NOT EXISTS "${SPECTRUM_MOD_DIR}")
-    file(MAKE_DIRECTORY "${SPECTRUM_MOD_DIR}")
-endif()
+file(MAKE_DIRECTORY "${SPECTRUM_MOD_DIR}")
 
 set_target_properties(
     ${PROJECT_NAME} PROPERTIES
@@ -86,19 +116,3 @@ install(
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
 )
 install(DIRECTORY ${SPECTRUM_MOD_DIR} DESTINATION ${CMAKE_INSTALL_MODULEDIR})
-
-if (${BUILD_SHARED_LIBS})
-    if (${BUILD_LINALG})
-        install(TARGETS ${LINALG_LIBRARIES}
-            RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
-            LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
-        )
-    endif()
-else()
-    if (${BUILD_LINALG})
-        install(TARGETS ${LINALG_LIBRARIES}
-            RUNTIME DESTINATION ${CMAKE_INSTALL_LIBDIR}
-            LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
-        )
-    endif()
-endif()

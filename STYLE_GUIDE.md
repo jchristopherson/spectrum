@@ -12,6 +12,7 @@ the guide states the preferred form for new code.
 - Name files and modules `spectrum_<topic>.f90` and use the same name for the
   module, for example `spectrum_filter`.
 - Test modules live in `test/` and use the `spectrum_<topic>_tests.f90` form.
+- Constants begin with `SPCTRM`.
 - Begin new source files with copyright text.
 
 ## Layout and Formatting

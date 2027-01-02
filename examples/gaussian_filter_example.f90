@@ -1,94 +1,108 @@
-! MIT License
+! Copyright (c) 2023-2027 Jason Christopherson
+! SPDX-License-Identifier: MIT
 !
-! Copyright (c) 2023-2026 Jason Christopherson
+! Convolution and deconvolution.
 !
-! Permission is hereby granted, free of charge, to any person obtaining a copy
-! of this software and associated documentation files (the "Software"), to deal
-! in the Software without restriction, including without limitation the rights
-! to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-! copies of the Software, and to permit persons to whom the Software is
-! furnished to do so, subject to the following conditions:
+! Convolving a signal with a kernel places a scaled copy of the kernel at every
+! sample.  Two uses are shown:
+!   1. A kernel with three spikes creates echoes.  Because that kernel is known,
+!      deconvolve can remove the echoes again and recover the original.
+!   2. A bell-shaped (Gaussian) kernel smooths away noise.  The library's
+!      gaussian_filter routine packages this.
 !
-! The above copyright notice and this permission notice shall be included in all
-! copies or substantial portions of the Software.
-!
-! THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-! IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-! FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-! AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-! LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-! OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-! SOFTWARE.
-!
-program example
-    use iso_fortran_env
+! Usage: gaussian_filter_example              (opens an interactive plot)
+!        gaussian_filter_example plot.png     (writes the plot to a PNG file)
+program gaussian_filter_example
+    use iso_fortran_env, only : int32, real64
     use spectrum
     use fplot_core
+    use example_support
     implicit none
 
     ! Parameters
-    integer(int32), parameter :: nkernel = 21
-    integer(int32), parameter :: npts = 10000
-    real(real64), parameter :: pi = 2.0d0 * acos(0.0d0)
-    real(real64), parameter :: f1 = 5.0d0
-    real(real64), parameter :: f2 = 1.5d1
-    real(real64), parameter :: alpha = 3.0d0
-    
+    integer(int32), parameter :: npts = 1000
+    integer(int32), parameter :: necho = 241        ! echo kernel length
+    integer(int32), parameter :: nkernel = 31       ! Gaussian kernel length
+    real(real64), parameter :: fs = 1000.0d0        ! sample rate [Hz]
+    real(real64), parameter :: alpha = 3.0d0        ! Gaussian width parameter
+
     ! Local Variables
-    integer(int32) :: i, k
-    real(real64) :: t(npts), x(npts), y(npts), g(nkernel), sumg
+    integer(int32) :: i
+    real(real64), allocatable :: t(:), te(:), clean(:), echo(:), echoed(:), &
+        recovered(:), g(:), noisy(:), smooth(:)
+    type(color) :: gray, blue, orange, green
 
     ! Plot Variables
-    type(plot_2d) :: plt
-    type(plot_data_2d) :: d1, d2
-    class(plot_axis), pointer :: xAxis, yAxis
-    class(legend), pointer :: lgnd
+    type(multiplot) :: figure
+    type(plot_2d) :: clean_plot, echo_plot, recover_plot, smooth_plot
 
-    ! Build the signal
-    t = linspace(0.0d0, 1.0d0, npts)
-    call random_number(x)
-    x = 0.25d0 * (x - 0.5d0) + sin(2.0d0 * pi * f1 * t) + &
-        0.5 * sin(2.0d0 * pi * f2 * t)
-    
-    ! Define the Gaussian kernel
-    ! Let sigma = (NKERNEL - 1) / (2 alpha) such that:
-    ! exp(-k**2 / (2 sigma**2)) = exp(-(1/2) (alpha k / (NKERNEL - 1) / 2)**2)
-    k = -(nkernel - 1) / 2  ! NKERNEL should be odd, or made to odd, for a symmetric window
-    sumg = 0.0d0
-    do i = 1, nkernel 
-        g(i) = exp(-0.5d0 * (2.0d0 * alpha * k / (nkernel - 1.0d0))**2)
-        k = k + 1
-        sumg = sumg + g(i)
-    end do
+    gray = color(160, 160, 160)
+    blue = color(0, 114, 189)
+    orange = color(217, 83, 25)
+    green = color(46, 160, 67)
 
-    ! Normalize the kernel to have a sum of one
-    g = g / sumg
+    ! ------------------------------------------------------------------------
+    ! The original signal: a square pulse, a triangle and a short click.
+    t = [(i / fs, i = 0, npts - 1)]
+    allocate(clean(npts), source = 0.0d0)
+    where (t >= 0.05d0 .and. t < 0.11d0) clean = 1.0d0
+    where (abs(t - 0.40d0) < 0.05d0) clean = 1.0d0 - abs(t - 0.40d0) / 0.05d0
+    where (abs(t - 0.70d0) < 0.004d0) clean = 1.5d0
 
-    ! Compute the convolution and keep only the non-poluted data
-    y = convolve(x, g, SPCTRM_CENTRAL_CONVOLUTION)
+    ! The direct sound, an echo after 120 ms and a weaker one after 240 ms.
+    allocate(echo(necho), source = 0.0d0)
+    echo(1) = 1.0d0
+    echo(121) = 0.6d0
+    echo(241) = 0.35d0
 
-    ! Create the plot
-    call plt%initialize()
-    xAxis => plt%get_x_axis()
-    yAxis => plt%get_y_axis()
-    lgnd => plt%get_legend()
+    ! A full convolution returns npts + necho - 1 samples.
+    echoed = convolve(clean, echo)
+    te = [(i / fs, i = 0, size(echoed) - 1)]
 
-    call xAxis%set_title("t")
-    call yAxis%set_title("x(t)")
-    call lgnd%set_is_visible(.true.)
+    ! Undo the echoes.  Only the first npts samples belong to the original.
+    recovered = deconvolve(echoed, echo)
+    recovered = recovered(1:npts)
+    print "(A, ES10.2)", "Largest deconvolution error: ", &
+        maxval(abs(recovered - clean))
 
-    call d1%define_data(t, x)
-    call d1%set_name("Original")
-    call plt%push(d1)
+    ! ------------------------------------------------------------------------
+    ! Smooth a noisy copy with a Gaussian kernel whose weights sum to one.
+    call seed_generator(3)
+    noisy = clean + 0.25d0 * uniform_noise(npts)
+    g = [(exp(-0.5d0 * (2.0d0 * alpha * (i - (nkernel - 1) / 2) / &
+        (nkernel - 1.0d0))**2), i = 0, nkernel - 1)]
+    g = g / sum(g)
+    smooth = convolve(noisy, g, SPCTRM_CENTRAL_CONVOLUTION)
 
-    call d2%define_data(t, y)
-    call d2%set_name("Smoothed")
-    call plt%push(d2)
+    ! ------------------------------------------------------------------------
+    ! Plot.
+    call start_figure(figure, 2, 2, 850)
 
-    call plt%draw()
+    call setup_panel(clean_plot, "Original", "Time [s]", "x", &
+        x_limits = [0.0d0, 1.25d0], y_limits = [-0.2d0, 2.2d0])
+    call clean_plot%push(t, clean, lc = blue, lw = 2.5)
 
-    ! Note: The derivative of the signal may also be computed by noting:
-    ! d/dt( g * x ) = d/dt(g) * x
-    ! So, only the time derivative of the kernel is needed, and then the
-    ! convolution proceeds as per normal.
+    call setup_panel(echo_plot, "convolve: two echoes added", "Time [s]", &
+        "x", x_limits = [0.0d0, 1.25d0], y_limits = [-0.2d0, 2.2d0])
+    call echo_plot%push(te, echoed, lc = orange, lw = 2.5)
+
+    call setup_panel(recover_plot, "deconvolve: echoes removed", "Time [s]", &
+        "x", x_limits = [0.0d0, 1.25d0], y_limits = [-0.2d0, 2.2d0], &
+        show_legend = .true.)
+    call recover_plot%push(t, recovered, name = "Recovered", lc = green, &
+        lw = 4.0)
+    call push_dashed(recover_plot, t, clean, "Original", color(0, 0, 0))
+
+    call setup_panel(smooth_plot, "convolve with a Gaussian: smoothing", &
+        "Time [s]", "x", x_limits = [0.0d0, 1.0d0], &
+        y_limits = [-0.5d0, 2.4d0], show_legend = .true.)
+    call smooth_plot%push(t, noisy, name = "Noisy", lc = gray, lw = 1.0)
+    call smooth_plot%push(t, smooth, name = "Smoothed", lc = blue, lw = 2.5)
+
+    ! fplot fills the grid column by column.
+    call figure%set(1, 1, clean_plot)
+    call figure%set(2, 1, echo_plot)
+    call figure%set(1, 2, recover_plot)
+    call figure%set(2, 2, smooth_plot)
+    call finish_figure(figure)
 end program

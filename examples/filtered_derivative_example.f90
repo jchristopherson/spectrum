@@ -1,84 +1,100 @@
-! MIT License
+! Copyright (c) 2023-2027 Jason Christopherson
+! SPDX-License-Identifier: MIT
 !
-! Copyright (c) 2023-2026 Jason Christopherson
+! Differentiating with a second-order filter.
 !
-! Permission is hereby granted, free of charge, to any person obtaining a copy
-! of this software and associated documentation files (the "Software"), to deal
-! in the Software without restriction, including without limitation the rights
-! to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-! copies of the Software, and to permit persons to whom the Software is
-! furnished to do so, subject to the following conditions:
+! filter_diff passes a signal through a second-order low-pass system, which
+! provides a smoothed signal and its derivative together.  It is cheap and can
+! run as data arrives.  The cutoff frequency is the only choice to make:
+!   - low: smooth, but the result lags behind and loses amplitude,
+!   - high: follows quickly, but lets noise through.
 !
-! The above copyright notice and this permission notice shall be included in all
-! copies or substantial portions of the Software.
+! The test signal is a decaying oscillation.  Plotting velocity against position
+! (the "phase portrait") turns it into a spiral.
 !
-! THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-! IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-! FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-! AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-! LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-! OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-! SOFTWARE.
-!
-program example
-    use iso_fortran_env
+! Usage: filtered_derivative_example              (opens an interactive plot)
+!        filtered_derivative_example plot.png     (writes the plot to a PNG)
+program filtered_derivative_example
+    use iso_fortran_env, only : int32, real64
     use spectrum
     use fplot_core
+    use example_support
     implicit none
 
-    ! Variables
-    integer(int32), parameter :: npts = 1000
-    integer(int32), parameter :: hn = npts / 2
-    real(real64), parameter :: slope = 1.0d0
-    real(real64), parameter :: intercept = 1.0d0
-    real(real64), parameter :: maxt = 1.0d0
-    integer(int32) :: niter
-    real(real64) :: dt, t(npts), x(npts), noise(npts), xf(npts,2)
+    ! Parameters
+    real(real64), parameter :: pi = 2.0d0 * acos(0.0d0)
+    integer(int32), parameter :: npts = 2000        ! 4 s of data
+    real(real64), parameter :: dt = 2.0d-3
+    real(real64), parameter :: decay = 0.6d0        ! [1/s]
+    real(real64), parameter :: wd = 2.0d0 * pi * 1.5d0   ! [rad/s]
+    real(real64), parameter :: cutoffs(3) = [3.0d0, 1.0d1, 4.0d1]   ! [Hz]
+    character(len = *), parameter :: labels(3) = [character(len = 12) :: &
+        "fc = 3 Hz", "fc = 10 Hz", "fc = 40 Hz"]
+
+    ! Local Variables
+    integer(int32) :: i, k
+    real(real64), allocatable :: t(:), x(:), v(:), measured(:), xf(:,:)
+    type(color) :: gray, black, red
+    type(color) :: colors(3)
 
     ! Plot Variables
-    type(plot_2d) :: plt
-    class(plot_axis), pointer :: xAxis, yAxis, y2Axis
-    class(legend), pointer :: lgnd
-    type(plot_data_2d) :: pd1, pd2, pd3
+    type(multiplot) :: figure
+    type(plot_2d) :: signal_plot, difference_plot, filter_plot, phase_plot
 
-    ! Build the signal and add some noise
-    t = linspace(0.0d0, maxt, npts)
-    dt = t(2) - t(1)
-    call random_number(noise)
-    noise = 0.05d0 * (noise - 0.5d0)
-    x(:hn) = slope * t(:hn)
-    x(hn+1:) = -slope * t(hn+1:) + intercept
-    x = x + noise
+    gray = color(170, 170, 170)
+    black = color(0, 0, 0)
+    red = color(200, 30, 60)
+    colors = [color(0, 114, 189), color(46, 160, 67), color(237, 177, 32)]
 
-    ! Compute the derivative
-    xf = filter_diff(dt, x, 0.025d0 / dt)
+    ! ------------------------------------------------------------------------
+    ! The true position and velocity, and a noisy position measurement.
+    t = [(i * dt, i = 0, npts - 1)]
+    x = exp(-decay * t) * cos(wd * t)
+    v = -exp(-decay * t) * (decay * cos(wd * t) + wd * sin(wd * t))
+    call seed_generator(9)
+    measured = x + 2.0d-2 * uniform_noise(npts)
 
-! ------------------------------------------------------------------------------
-    ! Plot
-    call plt%initialize()
-    call plt%set_use_y2_axis(.true.)
-    xAxis => plt%get_x_axis()
-    yAxis => plt%get_y_axis()
-    y2Axis => plt%get_y2_axis()
-    lgnd => plt%get_legend()
-    call xAxis%set_title("t")
-    call yAxis%set_title("x(t)")
-    call y2Axis%set_title("dx/dt")
-    call lgnd%set_is_visible(.true.)
+    ! ------------------------------------------------------------------------
+    ! Plot.
+    call start_figure(figure, 2, 2, 850)
 
-    call pd1%define_data(t, x)
-    call pd1%set_name("Original")
-    call plt%push(pd1)
+    call setup_panel(signal_plot, "Measured position", "Time [s]", "x", &
+        y_limits = [-1.2d0, 1.6d0])
+    call signal_plot%push(t, measured, lc = color(0, 114, 189), lw = 1.5)
 
-    call pd2%define_data(t, xf(:,1))
-    call pd2%set_name("Filtered")
-    call pd2%set_line_width(2.0)
-    call plt%push(pd2)
+    call setup_panel(difference_plot, "Finite difference", "Time [s]", &
+        "dx/dt", y_limits = [-1.6d1, 2.2d1], show_legend = .true.)
+    call difference_plot%push(t, stencil_diff_5(dt, measured), &
+        name = "Stencil", lc = gray, lw = 1.0)
+    call difference_plot%push(t, v, name = "True", lc = black, lw = 2.0)
 
-    call pd3%define_data(t, xf(:,2))
-    call pd3%set_draw_against_y2(.true.)
-    call pd3%set_name("Derivative")
-    call plt%push(pd3)
+    call setup_panel(filter_plot, "Derivative at three cutoffs", &
+        "Time [s]", "dx/dt", x_limits = [0.0d0, 2.0d0], &
+        y_limits = [-1.0d1, 1.6d1], show_legend = .true.)
 
-    call plt%draw()
+    call setup_panel(phase_plot, "Phase portrait, fc = 10 Hz", "x", "dx/dt", &
+        x_limits = [-1.2d0, 1.2d0], y_limits = [-1.0d1, 1.4d1], &
+        show_legend = .true.)
+    call push_dashed(phase_plot, x, v, "True", black)
+
+    ! Draw the noisiest result first so that it does not hide the others.
+    do k = size(cutoffs), 1, -1
+        ! Column 1 is the filtered signal and column 2 is its derivative.
+        xf = filter_diff(dt, measured, cutoffs(k))
+        call filter_plot%push(t, xf(:,2), name = trim(labels(k)), &
+            lc = colors(k), lw = 2.0)
+        if (k == 2) then
+            ! Skip the first 0.2 s while the filter is still starting up.
+            call phase_plot%push(xf(101:,1), xf(101:,2), name = "Filtered", &
+                lc = red, lw = 2.0)
+        end if
+    end do
+    call push_dashed(filter_plot, t, v, "True", black)
+
+    ! fplot fills the grid column by column.
+    call figure%set(1, 1, signal_plot)
+    call figure%set(2, 1, difference_plot)
+    call figure%set(1, 2, filter_plot)
+    call figure%set(2, 2, phase_plot)
+    call finish_figure(figure)
 end program
