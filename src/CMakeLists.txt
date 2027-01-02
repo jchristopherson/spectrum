@@ -82,8 +82,8 @@ target_link_libraries(
     ${PROJECT_NAME}
     PRIVATE
     ${LINALG_LIBRARIES}
-    ${NONLIN_LIBRARIES}
     PUBLIC
+    ${NONLIN_LIBRARIES}
     ${DIFFEQ_LIBRARIES}
 )
 

@@ -153,8 +153,10 @@ jobs:
 
           cat > consumer/main.f90 <<'EOF'
           program main
-            use spectrum
-            print *, "spectrum package found"
+            use spectrum, only: iteration_behavior
+            type(iteration_behavior) :: info
+            call info%initialize(1)
+            print *, info%iter_count
           end program main
           EOF
 
