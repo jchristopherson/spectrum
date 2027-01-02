@@ -94,6 +94,10 @@ target_link_libraries(siso_tf_example spectrum ${fplot_LIBRARY})
 add_executable(mimo_tf_example mimo_tf_example.f90)
 target_link_libraries(mimo_tf_example spectrum ${fplot_LIBRARY})
 
+# Matrix-Defined Linear FRF Example
+add_executable(linear_frf_example linear_frf_example.f90)
+target_link_libraries(linear_frf_example example_support)
+
 # Duffing Frequency Sweep Example
 add_executable(duffing_sweep_example duffing_sweep_example.f90)
 target_link_libraries(duffing_sweep_example spectrum ${fplot_LIBRARY})
@@ -193,8 +197,8 @@ if (${BUILD_SHARED_LIBS} AND WIN32)
         $<TARGET_FILE_DIR:duffing_sweep_example>
         COMMAND_EXPAND_LISTS
     )
-    foreach(target frf_fit_example system_id_example stability_example
-            workflow_example)
+    foreach(target frf_fit_example linear_frf_example system_id_example
+            stability_example workflow_example)
         add_custom_command(
             TARGET ${target}
             POST_BUILD

@@ -1,6 +1,6 @@
 ! MIT License
 !
-! Copyright (c) 2023-2026 Jason Christopherson
+! Copyright (c) 2023-2027 Jason Christopherson
 !
 ! Permission is hereby granted, free of charge, to any person obtaining a copy
 ! of this software and associated documentation files (the "Software"), to deal
@@ -29,6 +29,7 @@ program test
     use spectrum_resample_tests
     use spectrum_tf_tests
     use spectrum_frequency_sweep_tests
+    use spectrum_frequency_response_tests
     use spectrum_fft_tests
     use spectrum_controls_tests
     use spectrum_modeling_tests
@@ -131,6 +132,9 @@ program test
 
     local = test_frf_sweep_ggl()
     if (.not.local) flag = 33
+
+    local = test_linear_frf()
+    if (.not.local) flag = 51
 
     local = test_irfft_odd_input_size()
     if (.not.local) flag = 22

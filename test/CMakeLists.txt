@@ -8,6 +8,7 @@ set(spectrum_test_sources
     spectrum_resample_tests.f90
     spectrum_tf_tests.f90
     spectrum_frequency_sweep_tests.f90
+    spectrum_frequency_response_tests.f90
     spectrum_fft_tests.f90
     spectrum_controls_tests.f90
     spectrum_modeling_tests.f90
@@ -59,6 +60,38 @@ foreach(scenario siso-size mimo-size siso-window mimo-window
     )
 endforeach()
 
+add_executable(spectrum_frequency_response_error_test
+    spectrum_frequency_response_error_test.f90
+)
+target_link_libraries(spectrum_frequency_response_error_test PRIVATE spectrum)
+foreach(scenario mass-shape matrix-shape empty-omega nonfinite-omega overflow
+    ranks-size missing-force nonfinite-force)
+    if (scenario STREQUAL "mass-shape")
+        set(expected "mass must be non-empty and square")
+    elseif (scenario STREQUAL "matrix-shape")
+        set(expected "damping matrix has invalid dimensions")
+    elseif (scenario STREQUAL "empty-omega")
+        set(expected "omega must not be empty")
+    elseif (scenario STREQUAL "nonfinite-omega")
+        set(expected "inputs must be finite")
+    elseif (scenario STREQUAL "overflow")
+        set(expected "result contains non-finite values")
+    elseif (scenario STREQUAL "ranks-size")
+        set(expected "ranks has invalid size")
+    elseif (scenario STREQUAL "missing-force")
+        set(expected "forcing function is not associated")
+    else()
+        set(expected "forcing function returned non-finite values")
+    endif()
+    add_test(
+        NAME spectrum_frequency_response_error_${scenario}
+        COMMAND ${CMAKE_COMMAND}
+        "-DEXECUTABLE=$<TARGET_FILE:spectrum_frequency_response_error_test>"
+        "-DSCENARIO=${scenario}" "-DEXPECTED=${expected}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/check_frequency_response_error.cmake"
+    )
+endforeach()
+
 if (${BUILD_SHARED_LIBS} AND WIN32)
     add_custom_command(
         TARGET spectrum_tests
@@ -73,6 +106,13 @@ if (${BUILD_SHARED_LIBS} AND WIN32)
         COMMAND ${CMAKE_COMMAND} -E copy
         $<TARGET_RUNTIME_DLLS:spectrum_tf_error_test>
         $<TARGET_FILE_DIR:spectrum_tf_error_test>
+        COMMAND_EXPAND_LISTS
+    )
+    add_custom_command(
+        TARGET spectrum_frequency_response_error_test POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy
+        $<TARGET_RUNTIME_DLLS:spectrum_frequency_response_error_test>
+        $<TARGET_FILE_DIR:spectrum_frequency_response_error_test>
         COMMAND_EXPAND_LISTS
     )
 endif()

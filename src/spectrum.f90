@@ -1,6 +1,6 @@
 ! MIT License
 !
-! Copyright (c) 2023-2026 Jason Christopherson
+! Copyright (c) 2023-2027 Jason Christopherson
 !
 ! Permission is hereby granted, free of charge, to any person obtaining a copy
 ! of this software and associated documentation files (the "Software"), to deal
@@ -41,6 +41,7 @@ module spectrum
         iteration_behavior, calculate_regression_statistics
     use spectrum_frf_fit
     use spectrum_system_id
+    use spectrum_frequency_response
     use fftpack, only : zffti, zfftf, zfftb, dffti, dfftf, dfftb, fft, ifft, &
         fftshift, ifftshift
 end module
