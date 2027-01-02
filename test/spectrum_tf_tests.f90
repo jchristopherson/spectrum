@@ -57,9 +57,15 @@ contains
         type(transfer_test_window) :: win
         integer(int32) :: w, scenario, nf, nx, ny
         real(real64) :: magnitude
-        logical :: local
+        logical :: local, gradual_underflow, underflow_control
 
         ok = .true.
+        ! The near-tiny spectra require gradual underflow for stable comparisons.
+        underflow_control = ieee_support_underflow_control(1.0d0)
+        if (underflow_control) then
+            call ieee_get_underflow_mode(gradual_underflow)
+            call ieee_set_underflow_mode(.true.)
+        end if
         do w = 7, 8
             win%size = w
             win%slope = 0.25d0 * w
@@ -89,6 +95,7 @@ contains
         win%size = 1
         local = check_transfer_case(win, 3, 3, 1.0d0)
         ok = ok .and. local
+        if (underflow_control) call ieee_set_underflow_mode(gradual_underflow)
         if (.not.ok) print '(A)', 'TEST FAILED: test_shared_transfer'
     end function
 
