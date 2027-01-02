@@ -1,108 +1,75 @@
-! MIT License
+! Copyright (c) 2023-2027 Jason Christopherson
+! SPDX-License-Identifier: MIT
 !
-! Copyright (c) 2023-2026 Jason Christopherson
+! The four sinc filter types, seen with a frequency sweep.
 !
-! Permission is hereby granted, free of charge, to any person obtaining a copy
-! of this software and associated documentation files (the "Software"), to deal
-! in the Software without restriction, including without limitation the rights
-! to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-! copies of the Software, and to permit persons to whom the Software is
-! furnished to do so, subject to the following conditions:
+! The input is a "chirp": a sine wave whose frequency climbs steadily from 0 to
+! 500 Hz.  Each moment in time therefore corresponds to one frequency, so the
+! shape of each filtered signal directly shows which frequencies its filter
+! passes.  The horizontal axes are labeled with the frequency of the chirp at
+! that moment.
 !
-! The above copyright notice and this permission notice shall be included in all
-! copies or substantial portions of the Software.
-!
-! THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-! IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-! FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-! AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-! LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-! OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-! SOFTWARE.
-!
-program example
-    use iso_fortran_env
+! Usage: filter_comparison_example              (opens an interactive plot)
+!        filter_comparison_example plot.png     (writes the plot to a PNG)
+program filter_comparison_example
+    use iso_fortran_env, only : int32, real64
     use spectrum
     use fplot_core
+    use example_support
     implicit none
 
     ! Parameters
-    integer(int32), parameter :: winsize = 1024
-    integer(int32), parameter :: n = 10000
-    real(real64), parameter :: fs = 1.0d3
-    real(real64), parameter :: fc1 = 1.0d2
-    real(real64), parameter :: fc2 = 3.0d2
+    real(real64), parameter :: pi = 2.0d0 * acos(0.0d0)
+    real(real64), parameter :: fs = 4000.0d0        ! sample rate [Hz]
+    integer(int32), parameter :: npts = 8000        ! 2 s of data
+    real(real64), parameter :: sweep_rate = 250.0d0 ! [Hz/s]
+    real(real64), parameter :: fc1 = 100.0d0        ! first cutoff [Hz]
+    real(real64), parameter :: fc2 = 300.0d0        ! second cutoff [Hz]
 
     ! Local Variables
     integer(int32) :: i
-    real(real64) :: df, x(n), xlp(n), xhp(n), xbp(n), xbs(n)
-    real(real64), allocatable, dimension(:) :: freq, p, plp, php, pbp, pbs
-    type(hamming_window) :: win
+    real(real64), allocatable :: t(:), f(:), x(:)
 
     ! Plot Variables
-    type(multiplot) :: freqPlot
-    type(plot_2d) :: plt, pltlp, plthp, pltbp, pltbs
-    class(terminal), pointer :: term
-    type(plot_data_2d) :: pd, pdlp, pdhp, pdbp, pdbs
+    type(multiplot) :: figure
+    type(plot_2d) :: panels(5)
 
-    ! Build the signal and remove the mean
-    call random_number(x)
-    x = remove_mean(x)
+    ! ------------------------------------------------------------------------
+    ! The phase is the integral of the frequency, sweep_rate * t.
+    t = [(i / fs, i = 0, npts - 1)]
+    x = sin(pi * sweep_rate * t**2)
+    f = sweep_rate * t
 
-    ! Filter the signals
-    xlp = sinc_filter(fc1, fs, x, ftype = LOW_PASS_FILTER)
-    xhp = sinc_filter(fc1, fs, x, ftype = HIGH_PASS_FILTER)
-    xbp = sinc_filter(fc1, fs, x, ftype = BAND_PASS_FILTER, fc2 = fc2)
-    xbs = sinc_filter(fc1, fs, x, ftype = BAND_STOP_FILTER, fc2 = fc2)
+    ! ------------------------------------------------------------------------
+    ! Filter the sweep four ways and plot each result.  The band filters need
+    ! the second cutoff, fc2.
+    call start_figure(figure, 5, 1, 1300)
 
-    ! Compute PSD's
-    win%size = winsize
-    p = psd(win, x, fs = fs)
-    plp = psd(win, xlp, fs = fs)
-    php = psd(win, xhp, fs = fs)
-    pbp = psd(win, xbp, fs = fs)
-    pbs = psd(win, xbs, fs = fs)
+    call add_panel(1, "Input sweep", x, color(100, 100, 100))
+    call add_panel(2, "Low pass: below 100 Hz", &
+        sinc_filter(fc1, fs, x, ftype = LOW_PASS_FILTER), color(0, 114, 189))
+    call add_panel(3, "High pass: above 100 Hz", &
+        sinc_filter(fc1, fs, x, ftype = HIGH_PASS_FILTER), color(217, 83, 25))
+    call add_panel(4, "Band pass: 100 to 300 Hz", &
+        sinc_filter(fc1, fs, x, ftype = BAND_PASS_FILTER, fc2 = fc2), &
+        color(46, 160, 67))
+    call add_panel(5, "Band stop: all but 100 to 300 Hz", &
+        sinc_filter(fc1, fs, x, ftype = BAND_STOP_FILTER, fc2 = fc2), &
+        color(126, 47, 142))
 
-    ! Build a corresponding array of frequency values
-    df = frequency_bin_width(fs, winsize)
-    allocate(freq(size(p)))
-    freq = (/ (df * i, i = 0, size(p) - 1) /)
+    call finish_figure(figure)
 
-    ! Create the plot
-    call freqPlot%initialize(5, 1)
-    call plt%initialize()
-    call pltlp%initialize()
-    call plthp%initialize()
-    call pltbp%initialize()
-    call pltbs%initialize()
-    term => freqPlot%get_terminal()
-    call term%set_window_height(1200)
-    
-    call plt%set_title("Original Signal")
-    call pltlp%set_title("Low Pass Filtered Signal")
-    call plthp%set_title("High Pass Filtered Signal")
-    call pltbp%set_title("Band Pass Filtered Signal")
-    call pltbs%set_title("Band Stop Filtered Signal")
+contains
+    ! Plots one signal against the sweep frequency.
+    subroutine add_panel(row, title, y, lc)
+        integer(int32), intent(in) :: row
+        character(len = *), intent(in) :: title
+        real(real64), intent(in) :: y(:)
+        type(color), intent(in) :: lc
 
-    call pd%define_data(freq, p)
-    call plt%push(pd)
-    call freqPlot%set(1, 1, plt)
-
-    call pdlp%define_data(freq, plp)
-    call pltlp%push(pdlp)
-    call freqPlot%set(2, 1, pltlp)
-
-    call pdhp%define_data(freq, php)
-    call plthp%push(pdhp)
-    call freqPlot%set(3, 1, plthp)
-
-    call pdbp%define_data(freq, pbp)
-    call pltbp%push(pdbp)
-    call freqPlot%set(4, 1, pltbp)
-
-    call pdbs%define_data(freq, pbs)
-    call pltbs%push(pdbs)
-    call freqPlot%set(5, 1, pltbs)
-
-    call freqPlot%draw()
+        call setup_panel(panels(row), title, "Sweep frequency [Hz]", "x", &
+            x_limits = [0.0d0, 5.0d2], y_limits = [-1.4d0, 1.4d0])
+        call panels(row)%push(f, y, lc = lc, lw = 1.0)
+        call figure%set(row, 1, panels(row))
+    end subroutine
 end program

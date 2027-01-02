@@ -33,61 +33,58 @@ for an FIR filter.
 
 #### General and Sinc Filtering
 
-[filter_example.f90](../../examples/filter_example.f90) compares a 10-point
-averaging FIR filter with a 20 Hz sinc filter on noisy data containing 5 Hz and
-15 Hz components.
+[filter_example.f90](../../examples/filter_example.f90) cleans up a noisy square
+wave with a 25-point moving average and a 25 Hz sinc filter. The moving average
+turns the jumps into ramps, while the sharp sinc filter rings next to them.
 
 ```fortran
-b = 1.0d0 / winsize
+b = 1.0d0 / navg
 a = 1.0d0
-y = filter(b, a, x)
-ys = sinc_filter(cutoff, fs, x)
+ma = filter(b, a, noisy)
+sinc = sinc_filter(25.0d0, fs, noisy)
 ```
 
-![Moving-average and sinc filtered signals](../../images/filter_example_1.png)
+![Moving-average and sinc filters compared](../../images/filter_example_1.png)
 
 #### Comparing the Filter Types
 
 [filter_comparison_example.f90](../../examples/filter_comparison_example.f90)
-applies each sinc filter type to mean-removed random data sampled at 1000 Hz,
-with cutoffs of 100 Hz and 300 Hz.
+applies each sinc filter type, with cutoffs of 100 Hz and 300 Hz, to a frequency
+sweep from 0 to 500 Hz. Because each moment corresponds to one frequency, every
+trace shows directly what its filter passes.
 
 ```fortran
-x = remove_mean(x)
 xlp = sinc_filter(fc1, fs, x, ftype = LOW_PASS_FILTER)
 xhp = sinc_filter(fc1, fs, x, ftype = HIGH_PASS_FILTER)
 xbp = sinc_filter(fc1, fs, x, ftype = BAND_PASS_FILTER, fc2 = fc2)
 xbs = sinc_filter(fc1, fs, x, ftype = BAND_STOP_FILTER, fc2 = fc2)
-
-win%size = winsize
-p = psd(win, x, fs = fs)
-plp = psd(win, xlp, fs = fs)
 ```
 
-![Power spectra of each filtered signal](../../images/filter_comparison.png)
+![A frequency sweep through each filter type](../../images/filter_comparison.png)
 
 #### Gaussian Smoothing
 
 [gaussian_filter_example_2.f90](../../examples/gaussian_filter_example_2.f90)
-smooths a noisy signal with `alpha = 3` and a 21-point kernel.
+smooths peaks of different widths with 11, 41 and 161-point kernels. A wider
+kernel removes more noise but flattens and broadens narrow peaks.
 
 ```fortran
-y = gaussian_filter(x, 3.0d0, 21)
+y = gaussian_filter(noisy, alpha, 41)
 ```
 
-![Gaussian filtered signal](../../images/gaussian_filter_example_2.png)
+![Gaussian filtering with three kernel sizes](../../images/gaussian_filter_example_2.png)
 
 #### Total-Variation Denoising
 
-[tv_filter_example.f90](../../examples/tv_filter_example.f90) denoises the same
-kind of signal. A larger `lambda` removes more noise and tends toward a
-piecewise-constant result.
+[tv_filter_example.f90](../../examples/tv_filter_example.f90) denoises a signal
+made of steps. Gaussian smoothing smears the edges, while TV filtering keeps
+them. Too large a `lambda` also shrinks and distorts the steps.
 
 ```fortran
-y = tv_filter(x, 0.5d0)
+y = tv_filter(noisy, 1.5d0, niter)
 ```
 
-![Total-variation filtered signal](../../images/tv_filter_example_1.png)
+![Total-variation and Gaussian filtering of steps](../../images/tv_filter_example_1.png)
 
 ### Filter Design
 
@@ -120,34 +117,32 @@ Choose `fc` somewhat above the passband edge to satisfy both limits.
 
 #### FIR Design
 
-[filter_design_example.f90](../../examples/filter_design_example.f90) designs a
-31-tap low-pass filter (30 taps are requested) with a 50 Hz cutoff at a sample
-rate of 1024 Hz. It filters a noisy signal containing 10 Hz and 125 Hz
-components.
+[filter_design_example.f90](../../examples/filter_design_example.f90) designs
+low-pass filters with a 50 Hz cutoff at a sample rate of 1024 Hz. It shows the
+effect of the tap count and window on the response, removes a 125 Hz tone and
+noise from a 10 Hz signal, and compensates for the filter's delay.
 
 ```fortran
-call design_fir_filter(ntaps, cutoff_hz, sample_hz, b, a, ftype = LOW_PASS_FILTER)
-xf = filter(b, a, x)
-rsp = filter_frequency_response(b, a, f, sample_hz)
+call design_fir_filter(101, 50.0d0, 1024.0d0, b, a, ftype = LOW_PASS_FILTER)
+y = filter(b, a, x)
+h = filter_frequency_response(b, a, f, 1024.0d0)
 ```
 
-![FIR filtered time history](../../images/filter_design_example_1.png)
-![FIR filtered spectrum](../../images/filter_design_example_2.png)
-![FIR filter frequency response](../../images/filter_design_example_3.png)
+![FIR taps, response, delay and spectra](../../images/filter_design_example_1.png)
 
 #### IIR Design
 
 [iir_filter_design_example.f90](../../examples/iir_filter_design_example.f90)
-repeats the exercise with a fifth-order Butterworth filter. It achieves a smooth,
-monotonic roll-off with far fewer coefficients than the FIR design, but its
-phase is nonlinear.
+designs a Butterworth filter to the specification above, which needs order 8, and
+chooses the cutoff so that the loss at 50 Hz is exactly 1 dB. It compares orders
+2, 8 and 16: higher orders cut more sharply, but delay and ring more. Unlike the
+FIR design, the delay varies with frequency.
 
 ```fortran
-call design_iir_filter(order, cutoff_hz, sample_hz, b, a, ftype = LOW_PASS_FILTER)
-xf = filter(b, a, x)
-rsp = filter_frequency_response(b, a, f, sample_hz)
+order = butterworth_filter_order(fpass, fs, fstop, apass, astop)
+cutoff = fs / pi * atan(tan(pi * fpass / fs) / &
+    (1.0d1**(apass / 1.0d1) - 1.0d0)**(0.5d0 / order))
+call design_iir_filter(order, cutoff, fs, b, a, ftype = LOW_PASS_FILTER)
 ```
 
-![IIR filtered time history](../../images/iir_filter_example_1.png)
-![IIR filtered spectrum](../../images/iir_filter_example_2.png)
-![IIR filter frequency response](../../images/iir_filter_example_3.png)
+![Butterworth gain, delay, step response and output](../../images/iir_filter_example_1.png)

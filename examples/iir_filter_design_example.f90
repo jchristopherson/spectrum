@@ -1,200 +1,135 @@
-! MIT License
+! Copyright (c) 2023-2027 Jason Christopherson
+! SPDX-License-Identifier: MIT
 !
-! Copyright (c) 2023-2026 Jason Christopherson
+! Designing a Butterworth (IIR) low-pass filter to a specification.
 !
-! Permission is hereby granted, free of charge, to any person obtaining a copy
-! of this software and associated documentation files (the "Software"), to deal
-! in the Software without restriction, including without limitation the rights
-! to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-! copies of the Software, and to permit persons to whom the Software is
-! furnished to do so, subject to the following conditions:
+! Requirement, at a sample rate of 1024 Hz:
+!   - lose no more than 1 dB up to 50 Hz (the "passband"), and
+!   - attenuate by at least 40 dB from 100 Hz upwards (the "stopband").
 !
-! The above copyright notice and this permission notice shall be included in all
-! copies or substantial portions of the Software.
+! butterworth_filter_order finds the smallest order able to do this.  The
+! requirement is drawn on the response plot so that you can check it.  Higher
+! orders cut more sharply, but delay the signal more and ring more after a
+! sudden change.
 !
-! THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-! IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-! FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-! AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-! LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-! OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-! SOFTWARE.
-!
-module plot_helper
-    use iso_fortran_env
-    use fplot_core
-    implicit none
-
-contains
-    subroutine plot_time_responses(t, x, xf)
-        real(real64), intent(in), dimension(:) :: t
-        real(real64), intent(in), dimension(size(t)) :: x
-        real(real64), intent(in), dimension(size(t)) :: xf
-
-        type(plot_2d) :: plt
-        type(plot_data_2d) :: pd1, pd2
-        class(legend), pointer :: lgnd
-        class(plot_axis), pointer :: xAxis, yAxis
-
-        call plt%initialize()
-        lgnd => plt%get_legend()
-        xAxis => plt%get_x_axis()
-        yAxis => plt%get_y_axis()
-        call xAxis%set_title("t")
-        call yAxis%set_title("x(t)")
-        call lgnd%set_is_visible(.true.)
-
-        call pd1%define_data(t, x)
-        call pd1%set_name("Original")
-        call plt%push(pd1)
-
-        call pd2%define_data(t, xf)
-        call pd2%set_name("Filtered")
-        call plt%push(pd2)
-
-        call plt%draw()
-    end subroutine
-
-    subroutine plot_spectral_response(f, x, xf)
-        real(real64), intent(in), dimension(:) :: f
-        real(real64), intent(in), dimension(size(f)) :: x
-        real(real64), intent(in), dimension(size(f)) :: xf
-
-        type(plot_2d) :: plt
-        type(plot_data_2d) :: pd1, pd2
-        class(legend), pointer :: lgnd
-        class(plot_axis), pointer :: xAxis, yAxis
-
-        call plt%initialize()
-        lgnd => plt%get_legend()
-        xAxis => plt%get_x_axis()
-        yAxis => plt%get_y_axis()
-        call xAxis%set_title("f")
-        call yAxis%set_title("X(f)^2")
-        call yAxis%set_is_log_scaled(.true.)
-        call lgnd%set_is_visible(.true.)
-
-        call pd1%define_data(f, x)
-        call pd1%set_line_width(2.0)
-        call pd1%set_name("Original")
-        call plt%push(pd1)
-
-        call pd2%define_data(f, xf)
-        call pd2%set_line_width(2.0)
-        call pd2%set_name("Filtered")
-        call plt%push(pd2)
-
-        call plt%draw()
-    end subroutine
-
-    subroutine plot_filter_frf(f, rsp)
-        real(real64), intent(in), dimension(:) :: f
-        complex(real64), intent(in), dimension(size(f)) :: rsp
-
-        real(real64), parameter :: pi = 2.0d0 * acos(0.0d0)
-        real(real64), allocatable, dimension(:) :: amp, phase
-        type(multiplot) :: plt
-        type(plot_2d) :: p1, p2
-        type(plot_data_2d) :: pd1, pd2
-        class(plot_axis), pointer :: x1, x2, y1, y2
-
-        call plt%initialize(2, 1)
-        call p1%initialize()
-        call p2%initialize()
-        x1 => p1%get_x_axis()
-        y1 => p1%get_y_axis()
-        x2 => p2%get_x_axis()
-        y2 => p2%get_y_axis()
-
-        call x1%set_title("f")
-        call y1%set_title("|X| (dB)")
-        call x2%set_title("f")
-        call y2%set_title("{/Symbol f} (deg)")
-
-        call y1%set_autoscale(.false.)
-        call y1%set_limits(-200.0d0, 10.0d0)
-
-        amp = 2.0d1 * log10(abs(rsp))
-        phase = 1.8d2 * atan2(aimag(rsp), real(rsp)) / pi
-
-        call pd1%define_data(f, amp)
-        call pd1%set_line_width(2.0)
-        call p1%push(pd1)
-        call plt%set(1, 1, p1)
-
-        call pd2%define_data(f, phase)
-        call pd2%set_line_width(2.0)
-        call p2%push(pd2)
-        call plt%set(2, 1, p2)
-
-        call plt%draw()
-    end subroutine
-end module
-
-program example
-    use iso_fortran_env
+! Usage: iir_filter_design_example              (opens an interactive plot)
+!        iir_filter_design_example plot.png     (writes the plot to a PNG file)
+program iir_filter_design_example
+    use iso_fortran_env, only : int32, real64
     use spectrum
-    use plot_helper
+    use fplot_core
+    use example_support
     implicit none
 
     ! Parameters
-    integer(int32), parameter :: npts = 1000
-    integer(int32), parameter :: order = 5
-    real(real64), parameter :: cutoff_hz = 5.0d1
-    real(real64), parameter :: sample_hz = 1.024d3
     real(real64), parameter :: pi = 2.0d0 * acos(0.0d0)
-    real(real64), parameter :: f1 = 1.0d1
-    real(real64), parameter :: f2 = 1.25d2
+    real(real64), parameter :: fs = 1024.0d0        ! sample rate [Hz]
+    real(real64), parameter :: fpass = 50.0d0       ! passband edge [Hz]
+    real(real64), parameter :: fstop = 100.0d0      ! stopband edge [Hz]
+    real(real64), parameter :: apass = 1.0d0        ! allowed loss [dB]
+    real(real64), parameter :: astop = 40.0d0       ! required rejection [dB]
+    integer(int32), parameter :: npts = 1024
+    integer(int32), parameter :: nfreq = 1000
 
     ! Local Variables
-    integer(int32) :: i
-    real(real64) :: dt, t0, df, t(npts), x(npts), xf(npts)
-    real(real64), allocatable, dimension(:) :: alp, blp
-    real(real64), allocatable, dimension(:) :: f, p1, p1f
-    complex(real64), allocatable, dimension(:) :: rsp
-    type(hamming_window) :: win
+    integer(int32) :: i, k, order, orders(3)
+    real(real64) :: cutoff, df
+    real(real64), allocatable :: t(:), x(:), slow(:), f(:), b(:), a(:), &
+        phase(:), delay_ms(:), step(:)
+    complex(real64), allocatable :: h(:)
+    type(color) :: gray, black, blue, red
+    type(color) :: colors(3)
+    character(len = 32) :: label, title
 
-    ! Design the filter
-    call design_iir_filter(order, cutoff_hz, sample_hz, blp, alp, ftype = LOW_PASS_FILTER)
+    ! Plot Variables
+    type(multiplot) :: figure
+    type(plot_2d) :: response_plot, delay_plot, step_plot, time_plot
 
-    ! Display the coefficients
-    print "(A)", "FILTER COEFFICIENTS:"
-    print "(A)", "B = "
-    do i = 1, size(blp)
-        print "(A, A, I0, A, F8.5)", achar(9), "b(", i, ") = ", blp(i)
+    gray = color(170, 170, 170)
+    black = color(0, 0, 0)
+    blue = color(0, 114, 189)
+    red = color(200, 30, 60)
+    colors = [color(237, 177, 32), color(0, 114, 189), color(126, 47, 142)]
+
+    ! ------------------------------------------------------------------------
+    ! Find the order that meets the specification.
+    order = butterworth_filter_order(fpass, fs, fstop, apass, astop)
+    print "(A, I0)", "Required order: ", order
+    orders = [2, order, 2 * order]
+
+    ! design_iir_filter places the -3 dB point at the cutoff it is given.  Pick
+    ! it so that the loss at fpass is exactly apass.  The tangents account for
+    ! the "frequency warping" of the digital design.
+    cutoff = fs / pi * atan(tan(pi * fpass / fs) / &
+        (1.0d1**(apass / 1.0d1) - 1.0d0)**(0.5d0 / order))
+    print "(A, F6.2, A)", "Cutoff: ", cutoff, " Hz"
+
+    ! ------------------------------------------------------------------------
+    ! Plot.
+    call start_figure(figure, 2, 2, 850)
+
+    call setup_panel(response_plot, "Gain, with the requirement dashed", &
+        "Frequency [Hz]", "Gain [dB]", x_limits = [0.0d0, 2.0d2], &
+        y_limits = [-8.0d1, 4.0d1], show_legend = .true.)
+    call push_dashed(response_plot, [0.0d0, fpass, fpass], &
+        [-apass, -apass, -8.0d1], "Passband limit", black)
+    call push_dashed(response_plot, [fstop, fstop, 2.0d2], &
+        [4.0d1, -astop, -astop], "Stopband limit", red)
+
+    call setup_panel(delay_plot, "Delay grows with order", &
+        "Frequency [Hz]", "Group delay [ms]", x_limits = [0.0d0, 1.5d2], &
+        show_legend = .true.)
+    call setup_panel(step_plot, "Step response", "Time [s]", "x", &
+        x_limits = [0.0d0, 0.15d0], y_limits = [0.0d0, 1.6d0], &
+        show_legend = .true.)
+
+    f = linspace(0.0d0, 2.0d2, nfreq)
+    df = f(2) - f(1)
+    t = [(i / fs, i = 0, npts - 1)]
+    step = spread(1.0d0, 1, npts)
+    do k = 1, size(orders)
+        call design_iir_filter(orders(k), cutoff, fs, b, a, &
+            ftype = LOW_PASS_FILTER)
+        h = filter_frequency_response(b, a, f, fs)
+        write(label, "(A, I0)") "Order ", orders(k)
+        call response_plot%push(f, 20.0d0 * log10(abs(h) + 1.0d-12), &
+            name = trim(label), lc = colors(k), lw = 2.5)
+
+        ! Group delay is minus the slope of the unwrapped phase.
+        phase = atan2(aimag(h), real(h, real64))
+        call unwrap(phase)
+        delay_ms = -1.0d3 * (phase(2:) - phase(:nfreq-1)) / (2.0d0 * pi * df)
+        call delay_plot%push(f(2:), delay_ms, name = trim(label), &
+            lc = colors(k), lw = 2.5)
+
+        call step_plot%push(t, filter(b, a, step), name = trim(label), &
+            lc = colors(k), lw = 2.5)
     end do
-    print "(A)", "A = "
-    do i = 1, size(alp)
-        print "(A, A, I0, A, F8.5)", achar(9), "a(", i, ") = ", alp(i)
-    end do
 
-    ! Define the signal
-    call random_number(x)
-    dt = 1.0d0 / sample_hz
-    t0 = -dt
-    do i = 1, npts
-        t(i) = t0 + dt
-        t0 = t(i)
-        x(i) = 0.5d0 * (x(i) - 0.5d0) + sin(2.0d0 * pi * f1 * t(i)) + &
-            0.5d0 * sin(2.0d0 * pi * f2 * t(i))
-    end do
+    ! ------------------------------------------------------------------------
+    ! Apply the required filter to a noisy signal.
+    call design_iir_filter(order, cutoff, fs, b, a, ftype = LOW_PASS_FILTER)
+    print "(A, *(ES14.6))", "b = ", b
+    print "(A, *(ES14.6))", "a = ", a
 
-    ! Apply the filter
-    xf = filter(blp, alp, x)
+    slow = sin(2.0d0 * pi * 1.0d1 * t)
+    call seed_generator(41)
+    x = slow + 0.5d0 * sin(2.0d0 * pi * 1.25d2 * t) + &
+        0.4d0 * uniform_noise(npts)
 
-    ! Plot the time histories
-    call plot_time_responses(t, x, xf)
+    write(title, "(A, I0, A)") "Order ", order, " applied"
+    call setup_panel(time_plot, trim(title), "Time [s]", "x", &
+        x_limits = [0.0d0, 0.4d0], y_limits = [-2.0d0, 3.0d0], &
+        show_legend = .true.)
+    call time_plot%push(t, x, name = "Input", lc = gray, lw = 1.0)
+    call time_plot%push(t, filter(b, a, x), name = "Output", lc = blue, &
+        lw = 3.0)
+    call push_dashed(time_plot, t, slow, "10 Hz part", black)
 
-    ! Plot the spectral responses
-    win%size = 512
-    p1 = psd(win, x, fs = sample_hz)
-    p1f = psd(win, xf, fs = sample_hz)
-    allocate(f(size(p1)))
-    df = frequency_bin_width(sample_hz, win%size)
-    f = (/ (i * df, i = 0, size(p1) - 1) /)
-    call plot_spectral_response(f, p1, p1f)
-
-    ! Plot the filter response
-    rsp = filter_frequency_response(blp, alp, f, sample_hz)
-    call plot_filter_frf(f, rsp)
+    ! fplot fills the grid column by column.
+    call figure%set(1, 1, response_plot)
+    call figure%set(2, 1, delay_plot)
+    call figure%set(1, 2, step_plot)
+    call figure%set(2, 2, time_plot)
+    call finish_figure(figure)
 end program

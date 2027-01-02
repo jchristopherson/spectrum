@@ -138,36 +138,38 @@ hann_example hann.png
 
 [overlap_example.f90](../../examples/overlap_example.f90) shows the steps inside
 a Welch estimate: extract overlapping segments, window each, transform, and
-average the squared magnitudes. The signal is 1.5 V at 50 Hz plus 0.75 V at
-250 Hz. In practice, [`psd`](../spectral/README.md) does all of this in one call.
+average the squared magnitudes. Averaging 31 segments smooths the noise floor
+enough to reveal a weak 400 Hz tone, and the floor's scatter falls roughly as one
+over the square root of the segment count. In practice,
+[`psd`](../spectral/README.md) does all of this in one call.
 
 ```fortran
 win%size = winsize
 w = [(win%evaluate(i), i = 0, winsize - 1)]
 sumw = sum(w) / 2.0d0
 
-noverlap = compute_overlap_segment_count(npts, winsize)
+nsegments = compute_overlap_segment_count(npts, winsize)
 nxfrm = compute_transform_length(winsize)
-allocate(pwr(nxfrm), source = 0.0d0)
-do i = 1, noverlap
-    call overlap(x, i, winsize, buffer)
+allocate(buffer(winsize), pwr(nxfrm))
+pwr = 0.0d0
+do k = 1, nsegments
+    call overlap(x, k, winsize, buffer)
     buffer = buffer * w
     xfrm = fft(cmplx(buffer, 0.0d0, real64)) / sumw
     pwr = pwr + abs(xfrm(1:nxfrm))**2
 end do
-pwr = pwr / noverlap
+pwr = pwr / nsegments
 ```
 
 ![Spectrum assembled from overlapped segments](../../images/overlap_example_1.png)
 
 #### Removing the Mean
 
-[remove_mean_example.f90](../../examples/remove_mean_example.f90) removes the
-offset from uniformly distributed random data on $[0, 1)$, centering it about
-zero.
+[remove_mean_example.f90](../../examples/remove_mean_example.f90) shows why this
+matters before a spectral analysis. A 5 V offset leaks into the low frequencies
+and hides a small 0.75 Hz sway, which appears once the mean is removed.
 
 ```fortran
-call random_number(x)
 xm = remove_mean(x)
 ```
 
@@ -186,22 +188,20 @@ options. Pass the longer signal first: if the second argument is longer than
 the first, the two are exchanged. Bins where the divisor's transform is zero are
 set to zero, and a divisor with near-zero values will amplify noise.
 
-[gaussian_filter_example.f90](../../examples/gaussian_filter_example.f90) builds
-a normalized Gaussian kernel and convolves it with a noisy signal. The same
-operation is packaged as [`gaussian_filter`](../filtering/README.md).
+[gaussian_filter_example.f90](../../examples/gaussian_filter_example.f90) adds two
+echoes to a signal by convolution, removes them again with `deconvolve`, and then
+smooths a noisy copy with a normalized Gaussian kernel. That last operation is
+also packaged as [`gaussian_filter`](../filtering/README.md).
 
 ```fortran
-k = -(nkernel - 1) / 2
-do i = 1, nkernel
-    g(i) = exp(-0.5d0 * (2.0d0 * alpha * k / (nkernel - 1.0d0))**2)
-    k = k + 1
-end do
-g = g / sum(g)
+echoed = convolve(clean, echo)
+recovered = deconvolve(echoed, echo)
+recovered = recovered(1:npts)   ! the remaining samples are padding
 
-y = convolve(x, g, SPCTRM_CENTRAL_CONVOLUTION)
+smooth = convolve(noisy, g, SPCTRM_CENTRAL_CONVOLUTION)
 ```
 
-![Smoothing by convolution with a Gaussian kernel](../../images/gaussian_filter_example_1.png)
+![Echoes added, removed and noise smoothed by convolution](../../images/gaussian_filter_example_1.png)
 
 ### Differentiation
 
@@ -222,35 +222,32 @@ differently, so their `alpha` values are not directly comparable.
 
 #### Total-Variation-Regularized Derivative
 
-[tvr_diff_example.f90](../../examples/tvr_diff_example.f90) differentiates a
-noisy triangular signal, whose true derivative is a step from $+1$ to $-1$.
+[tvr_diff_example.f90](../../examples/tvr_diff_example.f90) recovers the velocity
+of a machine axis from a noisy position measurement. The five-point stencil is
+dominated by amplified noise, while the regularized estimate keeps the sudden
+stops and starts. It also compares three values of `alpha`.
 
 ```fortran
-tvr = tvr_derivative(dt, x, 3.0d2, niter = niter)
-fd = stencil_diff_5(dt, x)
+difference_estimate = stencil_diff_5(dt, measured)
+estimate = tvr_derivative(dt, measured, 1.0d2, niter = niter)
 ```
 
-The five-point stencil is dominated by amplified noise:
-
-![Stencil derivative of a noisy signal](../../images/tvr_diff_example_1.png)
-
-With the stencil hidden, the regularized estimate recovers the step:
-
-![TVR derivative of a noisy signal](../../images/tvr_diff_example_2.png)
+![Stencil and TVR derivatives of a noisy position](../../images/tvr_diff_example_1.png)
 
 #### Filtered Derivative
 
 [filtered_derivative_example.f90](../../examples/filtered_derivative_example.f90)
-applies `filter_diff` to the same kind of signal. It is cheaper than TVR but
-leaves more ripple and has a start-up transient.
+applies `filter_diff` to a noisy decaying oscillation at three cutoffs, and draws
+the resulting phase portrait. It is cheaper than TVR but leaves more ripple and
+has a start-up transient.
 
 ```fortran
-xf = filter_diff(dt, x, 0.025d0 / dt)
+xf = filter_diff(dt, measured, 1.0d1)
 filtered_signal = xf(:, 1)
 derivative = xf(:, 2)
 ```
 
-![Filtered signal and its derivative](../../images/filtered_derivative_example.png)
+![Filtered derivatives and phase portrait](../../images/filtered_derivative_example.png)
 
 ### Integration
 
@@ -258,14 +255,17 @@ derivative = xf(:, 2)
 formulas, building up to fifth order over the first few samples. The initial
 value `iv` defaults to zero.
 
-[integrate_example.f90](../../examples/integrate_example.f90) integrates a noisy
-$\cos 5t$ and compares the result with $0.2 \sin 5t$.
+[integrate_example.f90](../../examples/integrate_example.f90) integrates noisy
+two-axis acceleration twice to redraw a heart-shaped path. A constant sensor
+bias makes the result drift away; removing the mean first restores the shape.
+(This works here because the true acceleration averages to zero.)
 
 ```fortran
-x = integrate(dt, v)
+vx = integrate(dt, remove_mean(ax), 0.0d0)
+x = integrate(dt, vx, 0.0d0)
 ```
 
-![Numerical and analytical integrals](../../images/integrate_example.png)
+![A heart-shaped path recovered from acceleration](../../images/integrate_example.png)
 
 ### Resampling
 
@@ -274,12 +274,13 @@ integer factor `n`, where `fs` is the sample rate of the input `x`. Upsampling
 inserts zeros and then low-pass filters. Downsampling low-pass filters to limit
 aliasing and then keeps every `n`th sample.
 
-[resample_example.f90](../../examples/resample_example.f90) upsamples a 5 Hz
-sine wave by four and then downsamples that result by two.
+[resample_example.f90](../../examples/resample_example.f90) shows that keeping
+every 4th sample creates a false 100 Hz tone, which `downsample` avoids. It then
+uses `upsample` to reconstruct a smooth signal from coarse samples.
 
 ```fortran
-xu = upsample(4, fs1, x)
-xd = downsample(2, 4.0d0 * fs1, xu)
+filtered = downsample(4, 2000.0d0, x)
+xu = upsample(8, 80.0d0, xc)
 ```
 
-![Original, upsampled and downsampled signals](../../images/resample_example.png)
+![Aliasing when downsampling, and upsampling](../../images/resample_example.png)

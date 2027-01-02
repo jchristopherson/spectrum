@@ -1,197 +1,143 @@
-! MIT License
+! Copyright (c) 2023-2027 Jason Christopherson
+! SPDX-License-Identifier: MIT
 !
-! Copyright (c) 2023-2026 Jason Christopherson
+! Designing FIR low-pass filters.
 !
-! Permission is hereby granted, free of charge, to any person obtaining a copy
-! of this software and associated documentation files (the "Software"), to deal
-! in the Software without restriction, including without limitation the rights
-! to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-! copies of the Software, and to permit persons to whom the Software is
-! furnished to do so, subject to the following conditions:
+! An FIR filter is a weighted average of recent samples; the weights are called
+! "taps".  Two things are explored here:
+!   - more taps give a sharper transition between passing and blocking, and
+!   - the design window trades that sharpness for how deeply the stopband is
+!     suppressed.
 !
-! The above copyright notice and this permission notice shall be included in all
-! copies or substantial portions of the Software.
+! A symmetric FIR filter delays every frequency equally, by half of its length.
+! The output therefore keeps its shape, and the delay is easy to remove.
 !
-! THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-! IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-! FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-! AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-! LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-! OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-! SOFTWARE.
-!
-module plot_helper
-    use iso_fortran_env
-    use fplot_core
-    implicit none
-
-contains
-    subroutine plot_time_responses(t, x, xf)
-        real(real64), intent(in), dimension(:) :: t
-        real(real64), intent(in), dimension(size(t)) :: x
-        real(real64), intent(in), dimension(size(t)) :: xf
-
-        type(plot_2d) :: plt
-        type(plot_data_2d) :: pd1, pd2
-        class(legend), pointer :: lgnd
-        class(plot_axis), pointer :: xAxis, yAxis
-
-        call plt%initialize()
-        lgnd => plt%get_legend()
-        xAxis => plt%get_x_axis()
-        yAxis => plt%get_y_axis()
-        call xAxis%set_title("t")
-        call yAxis%set_title("x(t)")
-        call lgnd%set_is_visible(.true.)
-
-        call pd1%define_data(t, x)
-        call pd1%set_name("Original")
-        call plt%push(pd1)
-
-        call pd2%define_data(t, xf)
-        call pd2%set_name("Filtered")
-        call plt%push(pd2)
-
-        call plt%draw()
-    end subroutine
-
-    subroutine plot_spectral_response(f, x, xf)
-        real(real64), intent(in), dimension(:) :: f
-        real(real64), intent(in), dimension(size(f)) :: x
-        real(real64), intent(in), dimension(size(f)) :: xf
-
-        type(plot_2d) :: plt
-        type(plot_data_2d) :: pd1, pd2
-        class(legend), pointer :: lgnd
-        class(plot_axis), pointer :: xAxis, yAxis
-
-        call plt%initialize()
-        lgnd => plt%get_legend()
-        xAxis => plt%get_x_axis()
-        yAxis => plt%get_y_axis()
-        call xAxis%set_title("f")
-        call yAxis%set_title("X(f)^2")
-        call yAxis%set_is_log_scaled(.true.)
-        call lgnd%set_is_visible(.true.)
-
-        call pd1%define_data(f, x)
-        call pd1%set_line_width(2.0)
-        call pd1%set_name("Original")
-        call plt%push(pd1)
-
-        call pd2%define_data(f, xf)
-        call pd2%set_line_width(2.0)
-        call pd2%set_name("Filtered")
-        call plt%push(pd2)
-
-        call plt%draw()
-    end subroutine
-
-    subroutine plot_filter_frf(f, rsp)
-        real(real64), intent(in), dimension(:) :: f
-        complex(real64), intent(in), dimension(size(f)) :: rsp
-
-        real(real64), parameter :: pi = 2.0d0 * acos(0.0d0)
-        real(real64), allocatable, dimension(:) :: amp, phase
-        type(multiplot) :: plt
-        type(plot_2d) :: p1, p2
-        type(plot_data_2d) :: pd1, pd2
-        class(plot_axis), pointer :: x1, x2, y1, y2
-
-        call plt%initialize(2, 1)
-        call p1%initialize()
-        call p2%initialize()
-        x1 => p1%get_x_axis()
-        y1 => p1%get_y_axis()
-        x2 => p2%get_x_axis()
-        y2 => p2%get_y_axis()
-
-        call x1%set_title("f")
-        call y1%set_title("|X| (dB)")
-        call x2%set_title("f")
-        call y2%set_title("{/Symbol f} (deg)")
-
-        amp = 2.0d1 * log10(abs(rsp))
-        phase = 1.8d2 * atan2(aimag(rsp), real(rsp)) / pi
-
-        call pd1%define_data(f, amp)
-        call pd1%set_line_width(2.0)
-        call p1%push(pd1)
-        call plt%set(1, 1, p1)
-
-        call pd2%define_data(f, phase)
-        call pd2%set_line_width(2.0)
-        call p2%push(pd2)
-        call plt%set(2, 1, p2)
-
-        call plt%draw()
-    end subroutine
-end module
-
-program example
-    use iso_fortran_env
+! Usage: filter_design_example              (opens an interactive plot)
+!        filter_design_example plot.png     (writes the plot to a PNG file)
+program filter_design_example
+    use iso_fortran_env, only : int32, real64
     use spectrum
-    use plot_helper
+    use fplot_core
+    use example_support
     implicit none
 
     ! Parameters
-    integer(int32), parameter :: npts = 1000
-    integer(int32), parameter :: ntaps = 30
-    real(real64), parameter :: cutoff_hz = 5.0d1
-    real(real64), parameter :: sample_hz = 1.024d3
     real(real64), parameter :: pi = 2.0d0 * acos(0.0d0)
-    real(real64), parameter :: f1 = 1.0d1
-    real(real64), parameter :: f2 = 1.25d2
+    real(real64), parameter :: fs = 1024.0d0        ! sample rate [Hz]
+    real(real64), parameter :: cutoff = 50.0d0      ! [Hz]
+    integer(int32), parameter :: npts = 4096
+    integer(int32), parameter :: short_taps = 31
+    integer(int32), parameter :: long_taps = 101
+    integer(int32), parameter :: delay = (long_taps - 1) / 2
 
     ! Local Variables
     integer(int32) :: i
-    real(real64) :: dt, t0, df, t(npts), x(npts), xf(npts)
-    real(real64), allocatable, dimension(:) :: alp, blp
-    real(real64), allocatable, dimension(:) :: f, p1, p1f
-    complex(real64), allocatable, dimension(:) :: rsp
-    type(hamming_window) :: win
+    real(real64), allocatable :: t(:), x(:), y(:), slow(:), f(:), &
+        b_short(:), b_long(:), b_rect(:), a(:), px(:), py(:)
+    type(rectangular_window) :: rect
+    type(hann_window) :: psd_window
+    type(color) :: gray, black, blue, orange, red
 
-    ! Design the filter
-    call design_fir_filter(ntaps, cutoff_hz, sample_hz, blp, alp, ftype = LOW_PASS_FILTER)
+    ! Plot Variables
+    type(multiplot) :: figure
+    type(plot_2d) :: tap_plot, response_plot, time_plot, spectrum_plot
 
-    ! Display the coefficients
-    print "(A)", "FILTER COEFFICIENTS:"
-    print "(A)", "B = "
-    do i = 1, size(blp)
-        print "(A, A, I0, A, F8.5)", achar(9), "b(", i, ") = ", blp(i)
-    end do
-    print "(A)", "A = "
-    do i = 1, size(alp)
-        print "(A, A, I0, A, F8.3)", achar(9), "a(", i, ") = ", alp(i)
-    end do
+    gray = color(170, 170, 170)
+    black = color(0, 0, 0)
+    blue = color(0, 114, 189)
+    orange = color(217, 83, 25)
+    red = color(200, 30, 60)
 
-    ! Define the signal
-    call random_number(x)
-    dt = 1.0d0 / sample_hz
-    t0 = -dt
-    do i = 1, npts
-        t(i) = t0 + dt
-        t0 = t(i)
-        x(i) = 0.5d0 * (x(i) - 0.5d0) + sin(2.0d0 * pi * f1 * t(i)) + &
-            0.5d0 * sin(2.0d0 * pi * f2 * t(i))
-    end do
+    ! ------------------------------------------------------------------------
+    ! Design three filters.  The default window is Hamming.
+    call design_fir_filter(short_taps, cutoff, fs, b_short, a, &
+        ftype = LOW_PASS_FILTER)
+    call design_fir_filter(long_taps, cutoff, fs, b_long, a, &
+        ftype = LOW_PASS_FILTER)
+    call design_fir_filter(long_taps, cutoff, fs, b_rect, a, &
+        ftype = LOW_PASS_FILTER, win = rect)
 
-    ! Apply the filter
-    xf = filter(blp, alp, x)
+    ! ------------------------------------------------------------------------
+    ! A 10 Hz signal to keep, a 125 Hz tone to remove, and broadband noise.
+    t = [(i / fs, i = 0, npts - 1)]
+    slow = sin(2.0d0 * pi * 1.0d1 * t)
+    call seed_generator(37)
+    x = slow + 0.5d0 * sin(2.0d0 * pi * 1.25d2 * t) + &
+        0.4d0 * uniform_noise(npts)
+    y = filter(b_long, a, x)
 
-    ! Plot the time histories
-    call plot_time_responses(t, x, xf)
+    ! Power spectral density before and after.
+    psd_window%size = 512
+    px = psd(psd_window, x, fs = fs)
+    py = psd(psd_window, y, fs = fs)
 
-    ! Plot the spectral responses
-    win%size = 512
-    p1 = psd(win, x, fs = sample_hz)
-    p1f = psd(win, xf, fs = sample_hz)
-    allocate(f(size(p1)))
-    df = frequency_bin_width(sample_hz, win%size)
-    f = (/ (i * df, i = 0, size(p1) - 1) /)
-    call plot_spectral_response(f, p1, p1f)
+    ! ------------------------------------------------------------------------
+    ! Plot.
+    call start_figure(figure, 2, 2, 850)
 
-    ! Plot the filter response
-    rsp = filter_frequency_response(blp, alp, f, sample_hz)
-    call plot_filter_frf(f, rsp)
+    ! The taps are centered on zero so that both lengths line up.
+    call setup_panel(tap_plot, "Taps (filter weights)", &
+        "Tap relative to center", "Weight", x_limits = [-5.0d1, 5.0d1], &
+        show_legend = .true.)
+    call tap_plot%push(centered(b_long), b_long, name = "101 taps", &
+        lc = blue, lw = 2.5)
+    call tap_plot%push(centered(b_short), b_short, name = "31 taps", &
+        lc = orange, lw = 2.5)
+
+    f = linspace(0.0d0, 2.0d2, 1000)
+    call setup_panel(response_plot, "Frequency response", "Frequency [Hz]", &
+        "Gain [dB]", y_limits = [-1.0d2, 4.0d1], show_legend = .true.)
+    call response_plot%push(f, response_db(b_rect), &
+        name = "101 taps, rectangular", lc = gray, lw = 1.5)
+    call response_plot%push(f, response_db(b_short), &
+        name = "31 taps, Hamming", lc = orange, lw = 2.5)
+    call response_plot%push(f, response_db(b_long), &
+        name = "101 taps, Hamming", lc = blue, lw = 2.5)
+
+    ! Shifting the output back by the delay lines it up with the input.
+    call setup_panel(time_plot, "101 taps: output and its delay", &
+        "Time [s]", "x", x_limits = [0.2d0, 0.5d0], &
+        y_limits = [-2.0d0, 3.2d0], show_legend = .true.)
+    call time_plot%push(t, x, name = "Input", lc = gray, lw = 1.0)
+    call time_plot%push(t, y, name = "Output (50 samples late)", &
+        lc = orange, lw = 2.5)
+    call time_plot%push(t(1:npts-delay), y(delay+1:), &
+        name = "Output, delay removed", lc = blue, lw = 4.0)
+    call push_dashed(time_plot, t, slow, "10 Hz part", black)
+
+    f = [(i * frequency_bin_width(fs, psd_window%size), i = 0, size(px) - 1)]
+    call setup_panel(spectrum_plot, "Spectrum before and after", &
+        "Frequency [Hz]", "PSD [dB]", x_limits = [0.0d0, 3.0d2], &
+        y_limits = [-1.2d2, 1.0d1], show_legend = .true.)
+    call spectrum_plot%push(f, 10.0d0 * log10(px), name = "Input", lc = gray, &
+        lw = 2.0)
+    call spectrum_plot%push(f, 10.0d0 * log10(py), name = "Output", &
+        lc = red, lw = 2.5)
+
+    ! fplot fills the grid column by column.
+    call figure%set(1, 1, tap_plot)
+    call figure%set(2, 1, time_plot)
+    call figure%set(1, 2, response_plot)
+    call figure%set(2, 2, spectrum_plot)
+    call finish_figure(figure)
+
+contains
+    ! Tap numbers counted from the center of the filter.
+    function centered(b) result(rst)
+        real(real64), intent(in) :: b(:)
+        real(real64), allocatable :: rst(:)
+
+        integer(int32) :: j
+
+        rst = [(real(j - (size(b) + 1) / 2, real64), j = 1, size(b))]
+    end function
+
+    ! Gain of an FIR filter in dB at the frequencies f.
+    function response_db(b) result(rst)
+        real(real64), intent(in) :: b(:)
+        real(real64), allocatable :: rst(:)
+
+        rst = 20.0d0 * log10(abs(filter_frequency_response(b, [1.0d0], f, &
+            fs)) + 1.0d-12)
+    end function
 end program
