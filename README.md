@@ -1,16 +1,33 @@
 # spectrum
-Spectrum is a modern Fortran library for signal analysis, with a focus on
-spectral methods.
+Spectrum is a modern Fortran library for analyzing signals and the dynamic
+systems that produce them. It covers the path from measured data to a working
+model:
 
-## Build Status
+- **Condition** signals: filter, resample, differentiate and integrate.
+- **Analyze** their frequency content with spectral densities and time-frequency
+  transforms.
+- **Characterize** systems with transfer function estimates and nonlinear
+  frequency sweeps.
+- **Identify** models by fitting frequency response functions or differential
+  equations to measurements.
+- **Simulate and control** linear systems in continuous or discrete time, and
+  classify the stability of fixed points.
+
 [![CMake](https://github.com/jchristopherson/spectrum/actions/workflows/cmake.yml/badge.svg)](https://github.com/jchristopherson/spectrum/actions/workflows/cmake.yml)
 [![Actions Status](https://github.com/jchristopherson/spectrum/workflows/fpm/badge.svg)](https://github.com/jchristopherson/spectrum/actions)
+
+| | |
+| --- | --- |
+| [![Spectrogram of a time-varying signal](images/spectrogram_example_1.png)](src/spectral/README.md) | [![Modal model fitted to a frequency response](images/frf_fit_example.png)](src/modeling/README.md) |
+| [![Forward and reverse Duffing frequency sweeps](images/duffing_sweep_example.png)](src/frf/README.md#nonlinear-duffing-oscillator-example) | [![Stability of fixed points](images/stability_example.png)](src/controls/README.md) |
 
 ## Documentation
 - [Fortran API documentation](https://jchristopherson.github.io/spectrum/):
   detailed descriptions of the public routines and types.
 - [Source guide](src/README.md): how the code is organized, with explanations
   and worked examples for each part of the library.
+- [Benchmark results](benchmarks/README.md): measured performance, profiling
+  observations and optimizations.
 
 ## Capabilities
 | Capability | Summary |
@@ -20,10 +37,11 @@ spectral methods.
 | [Fourier transforms](src/spectral/README.md#fourier-transforms) | Real and complex FFTs, inverse transforms and the short-time Fourier transform. |
 | [Filtering](src/filtering/README.md#filters) | Sinc (low-, high-, band-pass and band-stop), Gaussian, total-variation, moving-average and general FIR/IIR filtering. |
 | [Filter design](src/filtering/README.md#filter-design) | FIR and Butterworth IIR design, order estimation and frequency response. |
-| [System analysis](src/frf/README.md) | SISO and MIMO transfer function estimates using H1 or H2 estimators. |
-| [Signal operations](src/core/README.md) | Convolution, deconvolution, mean removal, differentiation, integration and resampling. |
-| [Controls](src/controls/README.md) | Continuous and discrete state-space and transfer function models, discretization, simulation, integral state feedback tuning and fixed-point stability. |
-| [Modeling](src/modeling/README.md) | Curve fitting of frequency response functions and identification of differential equation models from measured data. |
+| [System analysis](src/frf/README.md) | SISO and MIMO transfer function estimates using H1 or H2 estimators, and frequency sweeps of nonlinear systems. |
+| [Signal operations](src/core/README.md) | Convolution, deconvolution, mean removal, differentiation (including total-variation regularization), integration and resampling. |
+| [Controls](src/controls/README.md) | Continuous and discrete state-space and transfer function models, discretization, simulation, integral state feedback and controller tuning. |
+| [Stability](src/controls/README.md) | Classification of the local stability of fixed points. |
+| [Modeling](src/modeling/README.md) | Modal curve fitting of frequency response functions and identification of differential equation models from measured data, with fit statistics. |
 
 ## Getting Started
 A common first task is finding the frequencies present in a sampled signal.
@@ -92,8 +110,11 @@ squared amplitudes; call `psd(win, x, fs)` to obtain a spectral density.
 ## API Overview
 Import the public API with `use spectrum`. Signals are `real(real64)` arrays,
 transforms also use `complex(real64)` arrays, and results are returned as
-allocatable arrays (or an `stft_result` for the STFT). Invalid input generally
-produces an unallocated result.
+allocatable arrays or derived types such as `stft_result` and `state_space`.
+Error handling differs between areas: some routines return an unallocated
+result for invalid input, while others, including the transfer function,
+controls and model fitting routines, stop with `error stop`. The API
+documentation describes each routine.
 
 | API | Purpose |
 | --- | --- |
@@ -103,13 +124,16 @@ produces an unallocated result.
 | `filter`, `sinc_filter`, `gaussian_filter`, `tv_filter`, `moving_average_filter` | Filter signals. |
 | `design_fir_filter`, `design_iir_filter`, `butterworth_filter_order`, `filter_frequency_response` | Design and inspect filters. |
 | `siso_transfer_function`, `mimo_transfer_function` | Estimate transfer functions. |
+| `frf_sweep` | Compute the frequency response of a nonlinear system. |
 | `state_space`, `transfer_function`, `discrete_state_space`, `discrete_transfer_function` | Model linear systems. |
-| `lti_solve`, `c2d`, `d2c` | Simulate and discretize models. |
+| `lti_solve`, `c2d`, `d2c`, `try_d2c` | Simulate models and convert between continuous and discrete time. |
 | `integral_state_feedback_controller`, `controller_optimizer` | Design and tune controllers. |
 | `determine_local_stability` | Classify the local stability of a fixed point. |
-| `fit_frf`, `siso_model_fit_least_squares` | Fit models to measured data. |
-| `convolve`, `deconvolve`, `remove_mean` | Condition and combine signals. |
-| `finite_difference`, `tvr_derivative`, `filter_diff`, `integrate` | Differentiate and integrate. |
+| `fit_frf`, `evaluate_receptance_frf_model`, `evaluate_accelerance_frf_model` | Fit and evaluate modal frequency response models. |
+| `siso_model_fit_least_squares` | Identify differential equation models from time histories. |
+| `calculate_regression_statistics` | Assess the quality of a fit. |
+| `convolve`, `deconvolve`, `remove_mean`, `unwrap` | Condition and combine signals. |
+| `finite_difference`, `stencil_diff_5`, `tvr_derivative`, `filter_diff`, `integrate` | Differentiate and integrate. |
 | `upsample`, `downsample` | Change the sample rate. |
 
 ## Building
@@ -128,6 +152,10 @@ cmake --build build
 | `BUILD_SHARED_LIBS` | Build a shared instead of a static library. |
 | `BUILD_TESTING` | Build the tests; run them with `ctest --test-dir build`. |
 | `BUILD_SPECTRUM_EXAMPLES` | Build the example programs. |
+| `BUILD_SPECTRUM_BENCHMARKS` | Build the [benchmark programs](benchmarks/README.md). |
+
+All are off by default. Dependencies that CMake cannot find installed are
+downloaded and built automatically.
 
 To use Spectrum from another CMake project:
 
@@ -163,6 +191,16 @@ the compiler and linker flags that the dependency needs.
 The example programs are in [examples](examples/). Each guide below explains the
 relevant code and walks through the examples with code excerpts and plots.
 
+Building the examples requires `BUILD_SPECTRUM_EXAMPLES=ON`. The plots use
+[fplot](https://github.com/jchristopherson/fplot), which needs
+[gnuplot](http://www.gnuplot.info/) at run time. The examples open an
+interactive plot, or write a PNG when given a file name:
+
+```sh
+psd_example               # interactive plot
+psd_example psd.png       # PNG file
+```
+
 | Topic | Examples |
 | --- | --- |
 | [Windows and signal operations](src/core/README.md) | [Window comparison](examples/window_example.f90), [segmented spectra](examples/overlap_example.f90), [mean removal](examples/remove_mean_example.f90), [convolution](examples/gaussian_filter_example.f90), [TVR differentiation](examples/tvr_diff_example.f90), [filtered derivative](examples/filtered_derivative_example.f90), [integration](examples/integrate_example.f90), [resampling](examples/resample_example.f90) |
@@ -172,19 +210,25 @@ relevant code and walks through the examples with code excerpts and plots.
 | [Controls](src/controls/README.md) | [PID control](examples/pid_control_example.f90), [discrete models](examples/discrete_controls_example.f90), [integral state feedback](examples/integral_state_feedback_example.f90), [fixed-point stability](examples/stability_example.f90) |
 | [Model fitting](src/modeling/README.md) | [FRF curve fit](examples/frf_fit_example.f90), [system identification](examples/system_id_example.f90) |
 
-### Nonlinear frequency sweep
+## Performance
+The [benchmark guide](benchmarks/README.md) records the method, baseline
+timings, profiling observations and resulting optimizations for:
 
-The [Duffing example](examples/duffing_sweep_example.f90) sweeps a forced
-nonlinear oscillator upward and downward in frequency. The different jump
-points show hysteresis; the plots also show the third harmonic. See the
-[frequency response guide](src/frf/README.md#nonlinear-duffing-oscillator-example)
-for the model and run instructions.
+- [Spectral estimation and transforms](benchmarks/README.md#spectral-benchmarks)
+- [Filtering](benchmarks/README.md#filtering-benchmarks)
+- [Convolution, differentiation and integration](benchmarks/README.md#convolution-differentiation-and-integration-benchmarks)
+- [Frequency response](benchmarks/README.md#frequency-response-benchmarks)
+- [Controls](benchmarks/README.md#controls-benchmarks)
+- [Model fitting](benchmarks/README.md#model-fitting-benchmarks)
 
-![Forward and reverse Duffing frequency sweeps](images/duffing_sweep_example.png)
+Timings depend on the hardware, compiler and BLAS/LAPACK implementation, so
+compare results only between runs made under the same conditions.
 
-Building the examples requires `BUILD_SPECTRUM_EXAMPLES=ON`. The plots use
-[fplot](https://github.com/jchristopherson/fplot), which needs
-[gnuplot](http://www.gnuplot.info/) at run time.
+## Contributing
+Code follows the [style guide](STYLE_GUIDE.md).
+
+## License
+Spectrum is released under the [MIT License](LICENSE).
 
 ## External Libraries
 Spectrum depends on the following libraries:
