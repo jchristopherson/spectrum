@@ -96,44 +96,45 @@ $$
 `siso_transfer_function(win, x, y, etype, nfft)` takes the input `x` and output
 `y`, and returns one complex value per frequency bin.
 
-[siso_tf_example.f90](../../examples/siso_tf_example.f90) reads the chirp
-response of a lightly damped second-order system from
-[chirp.csv](../../files/chirp.csv) and compares the estimate with the
-analytical model. It also uses
-[fortran-csv-module](https://github.com/jacobwilliams/fortran-csv-module). Run
-it from the repository root so the relative data path resolves.
+[siso_tf_example.f90](../../examples/siso_tf_example.f90) shakes a simulated
+structure with three resonances using random noise, and measures the response
+with a noisy sensor. The H1 and H2 estimates are compared with the exact
+response. The coherence shows where the estimates can be trusted, and the
+Nyquist plot turns each resonance into a loop.
 
 ```fortran
-win%size = winsize
-tf = siso_transfer_function(win, y, x)     ! here y is the input, x the output
+win%size = segment
+h1 = siso_transfer_function(win, x, y, SPCTRM_H1_ESTIMATOR)
+h2 = siso_transfer_function(win, x, y, SPCTRM_H2_ESTIMATOR)
 
-df = frequency_bin_width(fs, winsize)
-freq = [(df * i, i = 0, size(tf) - 1)]
-mag = 20.0d0 * log10(abs(tf))
-phase = atan2(aimag(tf), real(tf))
-call unwrap(phase, pi / 2.0d0)
+! 1 for a noise-free linear system, lower where noise dominates.
+coherence = abs(csd(win, x, y))**2 / (psd(win, x) * psd(win, y))
 ```
 
-![Measured response time history](../../images/siso_tf_example_time_history.png)
-![Estimated and analytical Bode plots](../../images/siso_tf_example_bode.png)
+![Magnitude, phase, coherence and Nyquist plots](../../images/siso_tf_example.png)
+
+The noise is on the output, so H1 follows the exact response closely, while H2
+is biased upwards wherever the response is weak. It opens an interactive plot
+by default, or saves a PNG if given a file name:
+
+```sh
+siso_tf_example response.png
+```
 
 ### Multiple-Input, Multiple-Output
 
 `mimo_transfer_function(win, x, y, etype, nfft)` takes matrices with one channel
 per column. The result is indexed as `(output, input, frequency)`.
 
-[mimo_tf_example.f90](../../examples/mimo_tf_example.f90) drives a coupled
-two-input, two-output system with independent broadband inputs. Each of the four
-paths is a different first-order filter, so the estimates can be checked against
-known responses.
+[mimo_tf_example.f90](../../examples/mimo_tf_example.f90) shakes a simulated
+structure with three modes at two points at once, using independent random
+forces, and measures its motion at two points. All paths share the resonance
+frequencies, but each has its own anti-resonances. The exact responses are
+known, so the estimates can be checked.
 
 ```fortran
-win%size = winsize
-tf = mimo_transfer_function(win, x, y)
-
-df = frequency_bin_width(fs, winsize)
-freq = [(df * i, i = 0, size(tf, 3) - 1)]
-expected(j, i, :) = filter_frequency_response(b(:, j, i), a(:, j, i), freq, fs)
+win%size = segment
+tf = mimo_transfer_function(win, x, y)     ! (output, input, frequency)
 ```
 
 ![Estimated and known responses for the four paths](../../images/mimo_coupled_response.png)

@@ -1,5 +1,4 @@
 # Get Dependencies
-add_subdirectory(fortran-csv-module)
 include(FetchContent)
 FetchContent_Declare(
     fplot
@@ -31,33 +30,43 @@ target_link_libraries(psd_example spectrum ${fplot_LIBRARY})
 add_executable(csd_example csd_example.f90)
 target_link_libraries(csd_example spectrum ${fplot_LIBRARY})
 
+# Plotting code shared by the window examples
+add_library(window_plots STATIC window_plots.f90)
+target_link_libraries(window_plots PUBLIC spectrum ${fplot_LIBRARY})
+set_target_properties(window_plots PROPERTIES
+    Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/window_plots"
+)
+target_include_directories(window_plots PUBLIC
+    "${CMAKE_CURRENT_BINARY_DIR}/window_plots"
+)
+
 # Window Example
 add_executable(window_example window_example.f90)
-target_link_libraries(window_example spectrum ${fplot_LIBRARY})
+target_link_libraries(window_example window_plots)
 
 # Hann Window Example
 add_executable(hann_example hann_example.f90)
-target_link_libraries(hann_example spectrum ${fplot_LIBRARY})
+target_link_libraries(hann_example window_plots)
 
 # Hamming Window Example
 add_executable(hamming_example hamming_example.f90)
-target_link_libraries(hamming_example spectrum ${fplot_LIBRARY})
+target_link_libraries(hamming_example window_plots)
 
 # Welch Window Example
 add_executable(welch_example welch_example.f90)
-target_link_libraries(welch_example spectrum ${fplot_LIBRARY})
+target_link_libraries(welch_example window_plots)
 
 # Blackman-Harris Window Example
 add_executable(blackman_example blackman_example.f90)
-target_link_libraries(blackman_example spectrum ${fplot_LIBRARY})
+target_link_libraries(blackman_example window_plots)
 
 # Flat-Top Window Example
 add_executable(flat_top_example flat_top_example.f90)
-target_link_libraries(flat_top_example spectrum ${fplot_LIBRARY})
+target_link_libraries(flat_top_example window_plots)
 
 # Rectangular Window Example
 add_executable(rectangular_example rectangular_example.f90)
-target_link_libraries(rectangular_example spectrum ${fplot_LIBRARY})
+target_link_libraries(rectangular_example window_plots)
 
 # Filter Example
 add_executable(filter_example filter_example.f90)
@@ -69,8 +78,7 @@ target_link_libraries(tv_filter_example spectrum ${fplot_LIBRARY})
 
 # SISO Transfer Function Example
 add_executable(siso_tf_example siso_tf_example.f90)
-target_link_libraries(siso_tf_example spectrum ${fplot_LIBRARY} ${fortran-csv-module_LIBRARY})
-target_include_directories(siso_tf_example PUBLIC ${fortran-csv-module_INCLUDE_DIR})
+target_link_libraries(siso_tf_example spectrum ${fplot_LIBRARY})
 
 # MIMO Transfer Function Example
 add_executable(mimo_tf_example mimo_tf_example.f90)

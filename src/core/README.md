@@ -56,43 +56,67 @@ end module
 
 #### Comparing Windows
 
-[window_example.f90](../../examples/window_example.f90) evaluates four 64-point
-windows and transforms each one, zero-padded to 1024 points.
+[window_example.f90](../../examples/window_example.f90) puts all six windows
+side by side and shows what is traded when choosing one:
+
+- **Main lobe width** sets how close two tones can be and still be separated.
+- **Side lobe level** sets how much a strong tone hides weak ones.
+- **Scalloping loss** is how much a tone's amplitude is under-read when it
+  falls between two bins.
 
 ```fortran
-type(hann_window) :: hannwin
-real(real64) :: hw(64)
-complex(real64) :: hwfft(1024)
+type(hann_window) :: win
+real(real64), allocatable :: w(:)
+complex(real64), allocatable :: xf(:)
 integer(int32) :: i
 
-hannwin%size = 64
-do i = 1, 64
-    hw(i) = hannwin%evaluate(i - 1)
-end do
+win%size = 256
+w = [(win%evaluate(i), i = 0, win%size - 1)]
 
-hwfft = fftshift(fft(cmplx(hw, 0.0d0, real64), 1024)) / (0.5d0 * 64)
+! Zero padding samples the frequency response between the bins.
+xf = rfft(w, 64 * size(w))
+level = 20.0d0 * log10(abs(xf) / abs(xf(1)))
 ```
 
-![Window shapes](../../images/window_example_1a.png)
-
-The frequency responses, each normalized to its own peak, show the trade-off.
-Blackman-Harris suppresses side lobes far below the others, but has a wide main
-lobe.
-
-![Window frequency responses](../../images/window_example_1b.png)
+![Comparison of the six windows](../../images/window_example_1.png)
 
 #### Individual Windows
 
-Each window also has its own example, plotting the window and its response.
+Each window also has its own example. All of them share
+[window_plots.f90](../../examples/window_plots.f90), which draws the window's
+shape, its effect on a signal, its frequency response, and the spectrum of a
+strong tone beside one 50 dB weaker, compared with using no window.
 
-| Window | Shape | Frequency response |
-| --- | --- | --- |
-| [Rectangular](../../examples/rectangular_example.f90) | ![Rectangular window](../../images/rectangular_example_1a.png) | ![Rectangular response](../../images/rectangular_example_1b.png) |
-| [Hann](../../examples/hann_example.f90) | ![Hann window](../../images/hann_example_1a.png) | ![Hann response](../../images/hann_example_1b.png) |
-| [Hamming](../../examples/hamming_example.f90) | ![Hamming window](../../images/hamming_example_1a.png) | ![Hamming response](../../images/hamming_example_1b.png) |
-| [Welch](../../examples/welch_example.f90) | ![Welch window](../../images/welch_example_1a.png) | ![Welch response](../../images/welch_example_1b.png) |
-| [Blackman-Harris](../../examples/blackman_example.f90) | ![Blackman-Harris window](../../images/blackman_example_1a.png) | ![Blackman-Harris response](../../images/blackman_example_1b.png) |
-| [Flat top](../../examples/flat_top_example.f90) | ![Flat top window](../../images/flat_top_example_1a.png) | ![Flat top response](../../images/flat_top_example_1b.png) |
+##### [Rectangular](../../examples/rectangular_example.f90)
+
+![Rectangular window](../../images/rectangular_example_1.png)
+
+##### [Hann](../../examples/hann_example.f90)
+
+![Hann window](../../images/hann_example_1.png)
+
+##### [Hamming](../../examples/hamming_example.f90)
+
+![Hamming window](../../images/hamming_example_1.png)
+
+##### [Welch](../../examples/welch_example.f90)
+
+![Welch window](../../images/welch_example_1.png)
+
+##### [Blackman-Harris](../../examples/blackman_example.f90)
+
+![Blackman-Harris window](../../images/blackman_example_1.png)
+
+##### [Flat top](../../examples/flat_top_example.f90)
+
+![Flat top window](../../images/flat_top_example_1.png)
+
+Each window example opens an interactive plot by default, or saves a PNG if
+given a file name:
+
+```sh
+hann_example hann.png
+```
 
 ### Segmenting and Utility Routines
 

@@ -39,33 +39,47 @@ $\Delta f$ to give a density; omit it to read amplitudes directly.
 
 #### Power Spectral Density
 
-[psd_example.f90](../../examples/psd_example.f90) analyzes 1.5 V at 50 Hz plus
-0.75 V at 250 Hz, sampled at 2048 Hz. The peaks are $1.5^2 = 2.25$ and
-$0.75^2 \approx 0.56$.
+[psd_example.f90](../../examples/psd_example.f90) looks for structure hidden in
+noise: two structural resonances and three weak shaft harmonics. It compares a
+single periodogram of the whole record, which is sharp but scattered, with the
+much smoother Welch estimate.
 
 ```fortran
-win%size = winsize
-pwr = psd(win, x)
+long_window%size = size(x)
+single = periodogram(long_window, x, fs)
 
-df = frequency_bin_width(sample_rate, winsize)
-freq = [(df * i, i = 0, size(pwr) - 1)]
+short_window%size = 2048
+welch = psd(short_window, x, fs)
 ```
 
-![Power spectrum with two peaks](../../images/psd_example_1.png)
+```sh
+psd_example psd.png
+```
+
+![Noisy time history above its periodogram and Welch PSD](../../images/psd_example_1.png)
 
 #### Cross-Spectral Density
 
-[csd_example.f90](../../examples/csd_example.f90) compares two signals that both
-contain 50 Hz and 250 Hz components. The magnitude of the cross spectrum
-highlights shared frequencies, and the complex result retains their relative
-phase.
+[csd_example.f90](../../examples/csd_example.f90) compares two sensors that see
+the same vibration 3.9 ms apart, each with its own local interference. The cross
+spectrum keeps what is shared, the coherence drops to zero at the local tones,
+and the slope of the phase gives the delay.
 
 ```fortran
-win%size = winsize
-xfrm = abs(csd(win, x, y))
+win%size = 1024
+saa = psd(win, a, fs)
+sbb = psd(win, b, fs)
+sab = csd(win, a, b, fs)
+
+coherence = abs(sab)**2 / (saa * sbb)
+phase = atan2(aimag(sab), real(sab, real64))    ! 2 pi f tau for a delay tau
 ```
 
-![Cross-spectrum magnitude](../../images/csd_example_1.png)
+```sh
+csd_example csd.png
+```
+
+![Time histories, cross-spectrum phase, coherence and spectra of two sensors](../../images/csd_example_1.png)
 
 ### Fourier Transforms
 
@@ -97,16 +111,22 @@ frequency content changes with time. The returned `stft_result` contains:
 
 #### Spectrogram
 
-[spectrogram_example.f90](../../examples/spectrogram_example.f90) analyzes an
-exponential chirp that sweeps from 100 Hz to 1000 Hz over 50 seconds.
+[spectrogram_example.f90](../../examples/spectrogram_example.f90) analyzes a
+synthetic street recording: a passing vehicle whose engine harmonics drop in
+pitch (the Doppler effect), a warbling siren, bird-like chirps and two clicks.
 
 ```fortran
-win%size = window_size
+win%size = 512
 z = stft(win, x)
 
-mag = abs(z%stft)
-df = frequency_bin_width(fs, window_size)
-segment_time = real(z%offsets - 1, real64) / fs     ! segment start times
+level = abs(z%stft)
+level = max(20.0d0 * log10(level / maxval(level) + tiny(1.0d0)), -60.0d0)
+f = [(i * frequency_bin_width(fs, 512), i = 0, size(level, 1) - 1)]
+s = (real(z%offsets - 1, real64) + 256.0d0) / fs    ! segment center times
 ```
 
-![Spectrogram of an exponential chirp](../../images/spectrogram_example_1.png)
+```sh
+spectrogram_example spectrogram.png
+```
+
+![Spectrogram showing a Doppler shift, siren, chirps and clicks](../../images/spectrogram_example_1.png)
