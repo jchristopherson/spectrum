@@ -107,6 +107,80 @@ The window object selects the taper and, through its `size`, the segment length.
 frequency `(i - 1) * df`. Without a sample rate argument the peaks are the
 squared amplitudes; call `psd(win, x, fs)` to obtain a spectral density.
 
+## From Signal to Controller
+The library covers a whole engineering task, from raw measurements to a working
+controller. [workflow_example.f90](examples/workflow_example.f90) walks through
+one: a positioning stage rings badly when commanded to move, and its dynamics
+are unknown. All we can do is send it a command and read a noisy position sensor
+with an offset.
+
+The stage is simulated, so the example runs anywhere. To keep the problem
+realistic it has a second, weak resonance that the model ignores, and its
+velocity is not measured. The snippets below are abridged from the program,
+which explains each step in its comments.
+
+**1. Measure and condition.** Sweep a sine wave from 0.5 to 150 Hz, remove the
+sensor offset, and compare the response with the sensor noise:
+
+```fortran
+y_sweep = remove_mean(y_sweep)
+output_psd = psd(window, y_sweep, 1.0d0 / dt)
+```
+
+**2. Estimate the frequency response and fit a model.** Fit one resonance over
+the 2 to 60 Hz band of interest (`omega` is in rad/s):
+
+```fortran
+frf = siso_transfer_function(window, u_sweep, y_sweep)
+frf_model = fit_frf(SPCTRM_RECEPTANCE_MODEL, 1, omega, pack(frf, band))
+```
+
+**3. Refine and validate.** Fit the differential equation to a second test in
+the time domain, then predict a command that neither fit has seen:
+
+```fortran
+call siso_model_fit_least_squares(one_mode, step_test, [0.0d0, 0.0d0], &
+    p, minp = 0.5d0 * p_frf, maxp = 2.0d0 * p_frf, stats = stats)
+```
+
+**4. Build a state-space model** and check that it is stable:
+
+```fortran
+model = state_space(a, b, c, d)
+flag = determine_local_stability(a, poles)
+```
+
+**5. Design on the model, run on the hardware.** Optimize a state feedback
+controller with integral action:
+
+```fortran
+controller = integral_state_feedback_controller( &
+    reshape([0.0d0, 1.0d-2], [1, 2]), reshape([5.0d0], [1, 1]))
+optimizer%control_weight = 3.0d-5
+call optimizer%optimize(model, controller, cost, converged)
+```
+
+In the sampled control loop, `filter_diff` estimates position and velocity from
+the noisy sensor:
+
+```fortran
+estimate = filter_diff(dt, history(:k) - zero, filter_cutoff)
+```
+
+![Measurement, frequency response, validation, poles and closed-loop response](images/workflow_example.png)
+
+| Result | Value |
+| --- | --- |
+| Identified resonance (true: 20 Hz, damping ratio 0.030) | 20.00 Hz, 0.031 |
+| Model prediction of the unseen command | 97% fit |
+| Peak of a 1 mm move, without and with control | 1.94 mm, 1.22 mm |
+| Integral squared error, without and with control | 0.062, 0.011 |
+
+The real stage overshoots more than the model predicts, because the design
+assumed instantaneous, noise-free measurements and no second resonance, while
+filtering and sampling delay the feedback. The loop nevertheless remains stable
+and settles within about 0.1 s.
+
 ## API Overview
 Import the public API with `use spectrum`. Signals are `real(real64)` arrays,
 transforms also use `complex(real64)` arrays, and results are returned as
@@ -203,6 +277,7 @@ psd_example psd.png       # PNG file
 
 | Topic | Examples |
 | --- | --- |
+| [End-to-end workflow](#from-signal-to-controller) | [From measured signal to controller](examples/workflow_example.f90) |
 | [Windows and signal operations](src/core/README.md) | [Window comparison](examples/window_example.f90), [segmented spectra](examples/overlap_example.f90), [mean removal](examples/remove_mean_example.f90), [convolution](examples/gaussian_filter_example.f90), [TVR differentiation](examples/tvr_diff_example.f90), [filtered derivative](examples/filtered_derivative_example.f90), [integration](examples/integrate_example.f90), [resampling](examples/resample_example.f90) |
 | [Spectral analysis](src/spectral/README.md) | [PSD](examples/psd_example.f90), [cross-spectrum](examples/csd_example.f90), [spectrogram](examples/spectrogram_example.f90) |
 | [Filtering and design](src/filtering/README.md) | [Filtering](examples/filter_example.f90), [filter types](examples/filter_comparison_example.f90), [Gaussian](examples/gaussian_filter_example_2.f90), [total variation](examples/tv_filter_example.f90), [FIR design](examples/filter_design_example.f90), [IIR design](examples/iir_filter_design_example.f90) |

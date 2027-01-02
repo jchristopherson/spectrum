@@ -158,6 +158,16 @@ set_target_properties(system_id_example PROPERTIES
     Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/system_id_example"
 )
 
+# End-to-End Workflow Example
+add_executable(workflow_example workflow_example.f90)
+target_link_libraries(workflow_example example_support)
+set_target_properties(workflow_example PROPERTIES
+    Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/workflow_example"
+)
+target_include_directories(workflow_example PRIVATE
+    "${CMAKE_CURRENT_BINARY_DIR}/workflow_example"
+)
+
 # Stability Example
 add_executable(stability_example stability_example.f90)
 target_link_libraries(stability_example spectrum ${fplot_LIBRARY})
@@ -183,7 +193,8 @@ if (${BUILD_SHARED_LIBS} AND WIN32)
         $<TARGET_FILE_DIR:duffing_sweep_example>
         COMMAND_EXPAND_LISTS
     )
-    foreach(target frf_fit_example system_id_example stability_example)
+    foreach(target frf_fit_example system_id_example stability_example
+            workflow_example)
         add_custom_command(
             TARGET ${target}
             POST_BUILD
